@@ -174,6 +174,33 @@ test('runtime is absent passes when the selector has no match', async () => {
   assert.equal(result.pass, true);
 });
 
+test('get text and is text read the content of a labeled web field', async () => {
+  const snapshot = makeSnapshotState([
+    { index: 0, depth: 0, type: 'textbox', role: 'textbox', label: 'Email', value: 'a@b.test' },
+  ]);
+  const device = createSelectorDevice(snapshot);
+  device.backend.platform = 'web';
+  const target = { session: 'default', selector: 'label=Email' };
+
+  const read = await device.selectors.get({
+    session: 'default',
+    property: 'text',
+    target: { kind: 'selector', selector: 'label=Email' },
+  });
+  assert.ok(read.kind === 'text');
+  assert.equal(read.text, 'a@b.test');
+  const matched = await device.selectors.is({
+    ...target,
+    predicate: 'text',
+    expectedText: 'a@b.test',
+  });
+  assert.equal(matched.pass, true);
+  await assert.rejects(
+    device.selectors.is({ ...target, predicate: 'text', expectedText: 'Email' }),
+    /actual="a@b.test"/,
+  );
+});
+
 test('web is absent reads test IDs only for selectors that need them', async () => {
   const button = { index: 0, depth: 0, type: 'Button', label: 'Reply' };
   const device = createSelectorDevice(makeSnapshotState([button]));

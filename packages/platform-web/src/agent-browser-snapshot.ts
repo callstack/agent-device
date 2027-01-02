@@ -533,7 +533,9 @@ function extractQuotedText(line: string): string | undefined {
   return quoted?.replaceAll(/\\(["'\\])/g, '$1');
 }
 
-function extractValue(line: string): string | undefined {
+function extractValue(snapshotLine: string): string | undefined {
+  // A name can read like a value: an empty field named "Filter (value: active)" holds nothing.
+  const line = snapshotLine.replace(/^([^"[]*)"(?:[^"\\]|\\.)*"/, '$1');
   return (
     extractTrailingAriaValue(line) ??
     line
