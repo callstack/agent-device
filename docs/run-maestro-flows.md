@@ -79,6 +79,8 @@ Choose a different file for `--out`. If the destination refers to the input scri
 
 Export escapes regex metacharacters in selector IDs and preserves variable references. `cart.pay` becomes `cart\.pay` so it cannot match `cartXpay`, and `cart.${BUTTON_ID}` becomes `cart\.${BUTTON_ID}`. Maestro still treats the substituted variable value as a regular expression. If the escaped literal exceeds the regex length limit, export reports the source line.
 
+Export warns when a wait has `--scope`, because the Maestro wait does not preserve that capture scope. A native `wait text` matches a literal substring, while the exported Maestro text selector is a full-match regular expression: `Saved` can match `Saved successfully` in the native wait but not in Maestro. For an enabled editable field that is not showing a hint, the native wait matches its identifier or a distinct label, not its typed value or a label that repeats that value, as Android may report. Native text waits can also use a backend text read before scoped snapshot capture, so scope does not necessarily exclude text outside the scoped tree on every backend. Explicit wait timeouts are preserved.
+
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
 
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow's default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.
