@@ -358,7 +358,7 @@ extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
     var simulatorField: RunnerSimulatorField?
 #endif
-    var focusedClear: (keys: ClearKeys, passes: Int)?
+    var focusedClear: (keyName: String, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
     private let resolve: (TextEntryTarget) throws -> ResolvedTextEntryInput?
 
@@ -507,7 +507,7 @@ extension RunnerTests {
   func inputForTextPost(_ reader: inout TextEntryReader) throws -> ResolvedTextEntryInput? {
     guard let current = try reader.input() else { return nil }
     if let clear = reader.focusedClear, current.snapshot.map({ snapshotHasKeyboardFocus($0) }) != true {
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d stopped=focus-lost", clear.keys.name, clear.passes)
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=element keys=%@ passes=%d stopped=focus-lost", clear.keyName, clear.passes)
       throw ClearFocusLost()
     }
     return current
@@ -606,7 +606,7 @@ extension RunnerTests {
           // Never switch routes after the first key. A failed HID dispatch can have sent key-down.
           if passes == 1, input.snapshot.map({ snapshotHasKeyboardFocus($0) }) == true {
             keys = Self.simulatorClearKeys(endsEntry: endsEntry)
-            reader.focusedClear = (keys, passes)
+            reader.focusedClear = (keys.name, passes)
           }
           reader.focusedClear?.passes = passes
           if case .simulatorHIDDelete = keys {
@@ -719,14 +719,14 @@ extension RunnerTests {
       NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=simulator-field-edits unavailable=%@", failure ?? "unknown")
       return .clearNotObserved
     }
-    reader.focusedClear = (.simulatorHIDDelete(keyboard.pressDelete), 1)
+    reader.focusedClear = ("simulator-field-edits", 1)
     guard reader.dispatch({ field.select(value) && keyboard.pressDelete() == nil }) else {
       return .clearNotObserved
     }
-    let first = textValueRead(for: try inputForTextPost(&reader)?.attributes)
+    let first = textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
     let observed = try awaitHIDClearRead(first: first, baseline: .text(value)) {
       reader.dispatch { sleepFor(TextEntryTiming.pollInterval) }
-      return textValueRead(for: try inputForTextPost(&reader)?.attributes)
+      return textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)
     }
     guard case .text("") = observed else { return .clearNotObserved }
     return nil

@@ -8,10 +8,11 @@ extension RunnerTests {
   func testSimulatorFieldEditsReplaceWithoutCommandAAndRespectRefusedEdits() throws {
     guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
     for (prefilled, refuse) in [(true, false), (true, true), (false, true)] {
-      let extra = refuse ? ["--agent-device-text-entry-witness-refuse-edits"] : []
+      let extra = refuse ? ["--agent-device-text-entry-witness-refuse-edits"] : ["--agent-device-text-entry-witness-placeholder"]
       let field = try launchTextEntryWitness(prefilled: prefilled, extra: extra)
       defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
       field.tap()
+      if !refuse { field.typeText("x") }
       let keyboardWasVisible = isKeyboardVisible(app: app)
       let original = field.value as? String
       let frame = field.frame
@@ -24,7 +25,12 @@ extension RunnerTests {
       if keyboardWasVisible { XCTAssertTrue(isKeyboardVisible(app: app)) }
       let counts = try textEntryWitnessCounts()
       XCTAssertEqual(counts.selections, 0)
-      XCTAssertEqual(counts.rejected > 0, refuse)
+      if refuse {
+        XCTAssertEqual(response.error?.code, prefilled ? "TEXT_INPUT_CLEAR_NOT_OBSERVED" : "TEXT_ENTRY_MISMATCH")
+        XCTAssertEqual(counts.rejected, prefilled ? 1 : "café🍏".count)
+      } else {
+        XCTAssertEqual(counts.rejected, 0)
+      }
     }
   }
 #endif
@@ -593,7 +599,7 @@ extension RunnerTests {
       reads += 1
       return reads == 1 ? nil : unfocused
     }
-    reader.focusedClear = (.xCTest, 4)
+    reader.focusedClear = (ClearKeys.xCTest.name, 4)
     XCTAssertNil(try inputForTextPost(&reader))
     XCTAssertNotNil(try reader.input()) // The replacement baseline re-resolves the field.
     XCTAssertThrowsError(try inputForTextPost(&reader)) { XCTAssertTrue($0 is ClearFocusLost) }

@@ -785,9 +785,12 @@ test('only opted-in handheld simulator fills request keyboard-preserving field e
         AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS: setting,
       },
     );
+    mockRunAppleRunnerCommand.mockClear();
     await overrides.fill!(1, 2, 'hello');
+    assert.equal(mockRunAppleRunnerCommand.mock.calls.length, 1);
     assert.equal(mockRunAppleRunnerCommand.mock.lastCall?.[1].simulatorFieldEdits, enabled);
     await overrides.type!('hello');
+    assert.equal(mockRunAppleRunnerCommand.mock.calls.length, 2);
     assert.equal(mockRunAppleRunnerCommand.mock.lastCall?.[1].simulatorFieldEdits, undefined);
   }
 });
