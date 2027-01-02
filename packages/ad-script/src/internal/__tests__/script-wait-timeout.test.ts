@@ -66,3 +66,60 @@ test('a variable can name a wait keyword without turning its timeout into an ope
   assert.deepEqual(resolved.positionals, ['id=save', '5000']);
   assert.deepEqual(resolved.flags, { snapshotRaw: true });
 });
+
+test('a variable timeout is resolved as a budget and survives a saved-script round trip', () => {
+  const loc = { file: 'test.ad', line: 7 };
+  const step = parseReplayScriptDetailed('wait absent text Loading --timeout ${MS}').actions[0]!;
+  assert.deepEqual(step.positionals, ['absent', 'text', 'Loading', '${MS}']);
+  assert.equal(step.waitTimeoutFromFlag, true);
+  assert.deepEqual(step.flags, {});
+  const saved = parseReplayScriptDetailed(formatPortableActionLine(step)).actions[0]!;
+  assert.equal(saved.waitTimeoutFromFlag, true);
+  assert.deepEqual(resolveReplayAction(saved, { values: { MS: '5000' } }, loc).positionals, [
+    'absent',
+    'text',
+    'Loading',
+    '5000',
+  ]);
+  for (const MS of ['5s', '', ' 5000', '-1']) {
+    assert.throws(() => resolveReplayAction(saved, { values: { MS } }, loc), {
+      code: 'INVALID_ARGS',
+      message: /line 7.*--timeout/,
+    });
+  }
+});
+
+test.each(['wait text --timeout ${MS}', 'wait absent text --timeout ${MS}'])(
+  '%s rejects a missing search string before interpolation',
+  (step) => {
+    assert.throws(() => parseReplayScriptDetailed(`# Loading\n${step}`), {
+      code: 'INVALID_ARGS',
+      message: /line 2 requires a search string/,
+    });
+  },
+);
+
+test.each([
+  'wait absent text Loading --timeout 5s',
+  'wait absent text Loading --timeout',
+  'wait absent text --depth --timeout 5000',
+  'wait absent text --scope --timeout 5000',
+  'wait absent text --scope --timeout 5000 Loading',
+  'wait absent text Loading --timeout 5000 --depth',
+  'wait absent text Loading --timeout 5000 --scope',
+  'wait absent text Loading --depth bad --timeout 5000',
+  'wait absent text --unknown --timeout 5000',
+])('%s refuses invalid or missing flag values', (step) => {
+  assert.throws(() => parseReplayScriptDetailed(`# Loading\n${step}`), {
+    code: 'INVALID_ARGS',
+    message: /line 2/,
+  });
+});
+
+test('quoted flag-looking search text and scope values stay literal', () => {
+  const step = parseReplayScriptDetailed('wait text "--depth" --scope "--timeout" --timeout 5000')
+    .actions[0]!;
+  const saved = parseReplayScriptDetailed(formatPortableActionLine(step)).actions[0]!;
+  assert.deepEqual(saved.positionals, ['text', '--depth', '5000']);
+  assert.deepEqual(saved.flags, { snapshotScope: '--timeout' });
+});

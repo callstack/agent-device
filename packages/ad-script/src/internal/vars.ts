@@ -278,12 +278,15 @@ export function resolveReplayAction(
 ): SessionAction {
   const positionals = action.positionals.map((token) => resolveReplayString(token, scope, loc));
   const flags = resolveStringProps(action.flags, scope, loc) ?? {};
-  if (flags.waitTimeoutFromFlag) {
+  const { waitTimeoutFromFlag, ...resolvedAction } = action;
+  if (waitTimeoutFromFlag) {
     assertWaitTimeoutOperands(positionals.slice(0, -1), loc.line);
-    delete flags.waitTimeoutFromFlag;
+    if (!/^\d+$/.test(positionals.at(-1) ?? '')) {
+      throw new AppError('INVALID_ARGS', `wait on line ${loc.line} requires digits for --timeout.`);
+    }
   }
   return {
-    ...action,
+    ...resolvedAction,
     positionals,
     flags,
     runtime: resolveStringProps(action.runtime, scope, loc),

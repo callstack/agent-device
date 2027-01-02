@@ -432,13 +432,20 @@ export function appendRuntimeActionScriptArgs(
   appendRuntimeHintFlags(parts, action.flags);
 }
 
-export function appendGenericActionScriptArgs(parts: string[], action: SessionAction): void {
+function appendWaitPositionals(parts: string[], action: SessionAction): void {
   for (const [index, token] of action.positionals.entries()) {
-    const value = action.command === 'wait' ? stripWaitRefGeneration(token, index) : token;
-    if (action.flags.waitTimeoutFromFlag && index === action.positionals.length - 1) {
+    if (action.waitTimeoutFromFlag && index === action.positionals.length - 1) {
       parts.push('--timeout');
     }
-    parts.push(formatScriptArg(value));
+    parts.push(formatScriptArg(stripWaitRefGeneration(token, index)));
+  }
+}
+
+export function appendGenericActionScriptArgs(parts: string[], action: SessionAction): void {
+  if (action.command === 'wait') {
+    appendWaitPositionals(parts, action);
+  } else {
+    for (const token of action.positionals) parts.push(formatScriptArg(token));
   }
   for (const [token, key, kind] of RECORDED_SCRIPT_FLAGS.get(action.command) ?? []) {
     const value = action.flags[key];

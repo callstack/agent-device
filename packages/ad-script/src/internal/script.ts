@@ -484,10 +484,14 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'find' || command === 'is' || command === 'wait') {
-    const { positionals, flags } =
+    const parsed =
       command === 'wait'
         ? parseReplayWaitArgs(args, quoted, lineNumber)
         : parseReplayCommandFlags(command, args, quoted);
+    const { positionals, flags } = parsed;
+    if ('waitTimeoutFromFlag' in parsed && parsed.waitTimeoutFromFlag === true) {
+      action.waitTimeoutFromFlag = true;
+    }
     action.flags = flags;
     action.positionals = command === 'wait' ? positionals.map(stripWaitRefGeneration) : positionals;
     return action;
@@ -516,25 +520,50 @@ function parseReplayWaitArgs(args: string[], quoted: readonly boolean[], lineNum
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     const isQuoted = quoted[index] === true;
-    const value = args[index + 1];
-    if (!isQuoted && token === '--timeout' && value !== undefined && /^\d+$/.test(value)) {
-      timeoutMs = value;
-      index += 1;
+    if (isQuoted || !token.startsWith('--') || token === '--raw') {
+      nextArgs.push(token);
+      nextQuoted.push(isQuoted);
       continue;
     }
-    nextArgs.push(token);
-    nextQuoted.push(isQuoted);
+    const value = readWaitFlagValue(token, args[index + 1], quoted[index + 1] === true, lineNumber);
+    index += 1;
+    if (token === '--timeout') {
+      timeoutMs = value;
+    } else {
+      nextArgs.push(token, value);
+      nextQuoted.push(false, quoted[index] === true);
+    }
   }
   const parsed = parseReplayCommandFlags('wait', nextArgs, nextQuoted);
   if (timeoutMs === undefined) return parsed;
 
   assertWaitTimeoutOperands(parsed.positionals, lineNumber);
-  const [target, second] = parsed.positionals;
-  if (target?.includes('${') || (target === 'absent' && second?.includes('${'))) {
-    parsed.flags.waitTimeoutFromFlag = true;
-  }
   parsed.positionals.push(timeoutMs);
-  return parsed;
+  return { ...parsed, waitTimeoutFromFlag: true as const };
+}
+
+function readWaitFlagValue(
+  token: string,
+  value: string | undefined,
+  quoted: boolean,
+  lineNumber: number,
+): string {
+  if (token !== '--timeout' && token !== '--depth' && token !== '--scope') {
+    throw new AppError('INVALID_ARGS', `Unknown wait flag ${token} on line ${lineNumber}.`);
+  }
+  if (value === undefined || (!quoted && value.startsWith('--')) || !value.trim()) {
+    throw new AppError('INVALID_ARGS', `wait on line ${lineNumber} requires a value for ${token}.`);
+  }
+  if (token === '--timeout' && !/^\d+$/.test(value) && !value.includes('${')) {
+    throw new AppError('INVALID_ARGS', `wait on line ${lineNumber} requires digits for --timeout.`);
+  }
+  if (token === '--depth' && parseNonNegativeIntToken(value) === null) {
+    throw new AppError(
+      'INVALID_ARGS',
+      `wait on line ${lineNumber} requires a valid --depth value.`,
+    );
+  }
+  return value;
 }
 
 export function assertWaitTimeoutOperands(
