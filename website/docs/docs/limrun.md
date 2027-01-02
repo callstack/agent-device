@@ -90,7 +90,7 @@ Limrun ends an instance after its inactivity timeout, which an idle session can 
 Two timers can end an idle Limrun session.
 
 - The session lease. Each command that uses the lease renews it for five minutes. After five minutes without such a command the lease expires, and the daemon ends the session. The next command that uses the lease allocates a new lease, and the app you opened is not restored.
-- The Limrun instance. An instance that agent-device creates ends after five minutes without activity, the same window as the lease. An instance you attach to keeps the inactivity timeout it was created with. When a created instance ends, the next command reports why it ended. Run `install` again to start a new instance and reinstall the app, then run `open`. For an attached instance, replace its connection details before you open again. agent-device reports an attached instance as ended only after its connection is closed for good. If the instance ends while the connection is still reconnecting, the lease ends when its five-minute window expires.
+- The Limrun instance. An instance that agent-device creates ends after five minutes without activity, the same window as the lease. An instance you attach to keeps the inactivity timeout it was created with. When a created instance ends, the next command reports why it ended. Run `install` again to start a new instance and reinstall the app, then run `open`. For an attached instance, replace its connection details before you open again. If an attached or booked Android instance does not answer a new connection within 45 seconds, a device command fails with `limrun_attach_unanswered`, because the instance was most likely stopped. `connect limrun` then reports that instance access failed. agent-device reports an attached instance as ended only after its connection is closed for good. If the instance ends while the connection is still reconnecting, the lease ends when its five-minute window expires.
 
 `LIMRUN_KEEP_ALIVE` keeps the instance running past five minutes. It does not renew the lease.
 
@@ -226,7 +226,8 @@ HPROF file to your machine; the app must permit heap dumps. Reading frame statis
 the app's frame counters, as it does locally. Native Simpleperf and Perfetto captures remain
 unavailable through the Limrun provider.
 
-Android `get text` also uses the shared live text reader when the selected element supports it.
+Android `get text` also uses the shared live text reader when you pass a ref or the selector matches
+one element that supports it. Several matches with the same text print the captured text.
 
 ## Read iOS memory data
 
@@ -283,7 +284,7 @@ While the capture runs, `network dump` lists the latest captured requests, newes
 Before you turn it on, know what the capture changes:
 
 - Captured traffic leaves through the machine that runs agent-device, not the device's own network. Servers see that machine's public IP. On CI, the traffic leaves from the CI runner.
-- The HAR holds raw requests and responses, including headers, cookies, tokens, and bodies. Treat it as a secret. Keep it out of logs, bug reports, and build artifacts that others can read.
+- The HAR on the daemon host holds raw requests and responses, including headers, cookies, tokens, and bodies. Treat it as a secret. Keep it out of logs, bug reports, and build artifacts that others can read.
 - Some hosts can't be captured: certificate-pinned hosts refuse the connection, apps that resolve names over DNS-over-HTTPS bypass the capture, and HTTPS hosts that don't support HTTP/2 fail to connect.
 - Each body is cut to 64 KiB, and the HAR keeps the latest 500 requests.
 
@@ -302,7 +303,13 @@ agent-device disconnect
 
 `--provider-network-hosts` takes exact hosts, wildcards such as `*.example.com`, and `localhost:<port>` routes. Keep `localhost:8081`, or your Metro port, in the list when the app loads its bundle from a local Metro server. Without `--provider-network-hosts`, the capture covers every `.com`, `.org`, `.app`, `.net`, `.io`, and `.dev` host plus `localhost:8081`. System traffic then fills most of the file.
 
-The file is `<state-dir>/network-har/<lease-id>.har`, and only your user can read it. It stays until you delete it. If the capture can't start, for example because a `--provider-network-hosts` entry is not a valid host, `artifacts` reports the network artifact as `unavailable` with the reason.
+The file is `<state-dir>/network-har/<lease-id>.har`, and only your user can read it. It stays until you delete it.
+
+A remote or proxy client can't open that path, so once `close` has released the instance, it also prepares a redacted copy named `network.har` and prints its download `id`. After `close`, `agent-device artifacts` on the same connection shows the id again. Download the copy with `GET /artifacts/<id>` and the same authentication as your other requests, as [the proxy guide](/docs/remote-proxy) describes. Send the lease ID in the `x-agent-device-lease-id` header and the tenant in the `x-agent-device-tenant` header. The lease ID is the file name in the printed path, without `.har`. `agent-device connection status` prints the tenant. If the daemon has an auth hook, the hook sets the tenant. By default, the copy is removed after the first complete download, or after 15 minutes. While the session is open there is no download; use `network dump` instead.
+
+The copy shows what `network dump --include all` shows, so it hides the same credentials and can miss a secret too. It keeps the first 8,192 characters of each body and at most that much of each side's headers. It leaves out cookies and query parameters, and replaces a base64 body with its size. If the copy can't be prepared, `close` still succeeds, prints no `id`, and says why.
+
+If the capture can't start, for example because a `--provider-network-hosts` entry is not a valid host, `artifacts` reports the network artifact as `unavailable` with the reason.
 
 A request that can't reach its host appears in the HAR with status `0`. When the capture has failures, `artifacts` and `close` print a summary after the HAR path:
 

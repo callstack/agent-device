@@ -157,7 +157,7 @@ function describeUnperformedRecordAndHeal(params: {
     `replay --from ${from} continues a record-and-heal-shaped repair, but no corrective action was ` +
     "recorded in this repair segment; press the correct control via a blessed @ref from the divergence's " +
     'screen.refs (recorded, no --no-record) — or, if your corrective action was a read ' +
-    '(get/is/find/snapshot), re-run it with --record so it lands in the heal — before resuming with ' +
+    '(get, is, find ... list, or snapshot), re-run it with --record so it lands in the heal — before resuming with ' +
     `--from ${from}.`
   );
 }

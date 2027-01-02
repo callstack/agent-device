@@ -12,6 +12,7 @@ import type { MaestroReplayPlan } from './replay-plan-types.ts';
 import {
   asMaestroReplayPlanStepFailure,
   executeMaestroReplayPlanStep,
+  executeMaestroReplayPlanSteps,
   unwrapMaestroReplayPlanStepFailure,
   type MaestroReplayPlanExecutionState,
 } from './replay-plan-step-execution.ts';
@@ -33,6 +34,8 @@ export async function executeMaestroReplayPlan(
     plan,
     port,
     options,
+    lastInteractionAt: (options.now ?? Date.now)(),
+    interactions: 0,
     context: createMaestroExecutionContext(options.defaults, options.env ? { ...options.env } : {}),
     timing: DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY,
     artifacts: new Set(),
@@ -40,12 +43,12 @@ export async function executeMaestroReplayPlan(
     executed: plan.compatibility.staticallyExecutedControls,
     skipped: plan.compatibility.staticallySkippedControls,
   };
-  for (let index = startIndex; index < plan.steps.length; index += 1) {
-    try {
-      await executeObservedStep(plan.steps[index]!, index, state);
-    } catch (error) {
-      throw unwrapMaestroReplayPlanStepFailure(error);
-    }
+  try {
+    await executeMaestroReplayPlanSteps(plan.steps, state, startIndex, async (step, index) => {
+      await executeObservedStep(step, index, state);
+    });
+  } catch (error) {
+    throw unwrapMaestroReplayPlanStepFailure(error);
   }
   return {
     executed: state.executed,

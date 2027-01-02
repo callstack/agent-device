@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import * as command from '@agent-device/host-kit/command';
 import { isRequestCanceledError } from '@agent-device/kernel/errors';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
+import * as cdp from '@agent-device/tv-cdp';
 import { afterEach, test, vi } from 'vitest';
 
 import { createAres } from './ares.ts';
@@ -156,7 +160,7 @@ writeScript(
   'echo $$ > "$PID_FILE"\necho "Application Debugging - http://localhost:$INSPECTOR_PORT"\nexec sleep 30',
 );
 
-function tunnel(port: number) {
+function tunnel(port?: number) {
   const pidFile = path.join(mkdtempForTestSync('ares-tunnel-'), 'ares-inspect.pid');
   const isRunning = () => {
     try {
@@ -172,11 +176,60 @@ function tunnel(port: number) {
   };
   const ares = createAres(TUNNEL_BIN, {
     ...process.env,
-    INSPECTOR_PORT: String(port),
+    INSPECTOR_PORT: port === undefined ? '' : String(port),
     PID_FILE: pidFile,
   });
   return { tv: ares.forDevice('living-room'), isRunning };
 }
+
+test('inspect retries an empty target list after 100ms', async () => {
+  vi.useFakeTimers();
+  const stdout = new PassThrough();
+  const child = Object.assign(new ChildProcess(), { stdout });
+  const target = {
+    title: APP_ID,
+    url: `file:///${APP_ID}/index.html`,
+    webSocketDebuggerUrl: 'ws://localhost/devtools/page/1',
+  };
+  vi.spyOn(command, 'runCmdBackground').mockReturnValue({
+    child,
+    wait: new Promise<never>(() => {}),
+  });
+  const list = vi.spyOn(cdp, 'listTargets').mockResolvedValueOnce([]).mockResolvedValue([target]);
+  try {
+    const inspecting = createAres(undefined, {}).forDevice('living-room').inspect(APP_ID);
+    stdout.write('http://localhost:9222\n');
+    await vi.advanceTimersByTimeAsync(100);
+    assert.equal(list.mock.calls.length, 1);
+    await vi.advanceTimersByTimeAsync(99);
+    assert.equal(list.mock.calls.length, 1);
+    await vi.advanceTimersByTimeAsync(1);
+    assert.equal((await inspecting).target, target);
+    assert.equal(list.mock.calls.length, 2);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+test('inspect cancels and closes the tunnel before a port is announced', async () => {
+  const { tv, isRunning } = tunnel();
+  const cancel = new AbortController();
+  const inspecting = tv.inspect(APP_ID, cancel.signal);
+  await vi.waitFor(() => assert.ok(isRunning()), { timeout: 3000 });
+  cancel.abort();
+  await assert.rejects(inspecting, isRequestCanceledError);
+  assert.equal(isRunning(), false);
+});
+
+test('inspect times out and closes the tunnel without a port', async () => {
+  const { tv, isRunning } = tunnel();
+  await assert.rejects(tv.inspect(APP_ID, undefined, 500), {
+    code: 'COMMAND_FAILED',
+    message: `ares-inspect found no page for ${APP_ID} on living-room within 500ms`,
+  });
+  assert.equal(isRunning(), false);
+});
 
 test('inspect returns the app page on the port ares-inspect prints, and close ends the tunnel', async () => {
   const { tv, isRunning } = tunnel(await fakeInspector());
@@ -237,4 +290,33 @@ test('a cancelled inspect ends the tunnel and keeps its request-canceled reason'
 
   await assert.rejects(inspecting, isRequestCanceledError);
   await vi.waitFor(() => assert.equal(isRunning(), false), { timeout: 3000 });
+});
+
+test('cancelling inspect drops a stalled target request and stops the tunnel', async () => {
+  const cancel = new AbortController();
+  const closed = Promise.withResolvers<void>();
+  let abortedAt = 0;
+  const server = createServer((request, response) => {
+    if (request.url !== '/json') {
+      response.writeHead(404).end();
+      return;
+    }
+    response.once('close', () => closed.resolve());
+    abortedAt = performance.now();
+    cancel.abort();
+  });
+  server.listen(0, 'localhost');
+  await once(server, 'listening');
+  cleanups.push(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const { tv, isRunning } = tunnel(address.port);
+
+  await assert.rejects(tv.inspect(APP_ID, cancel.signal), isRequestCanceledError);
+  await closed.promise;
+  assert.ok(performance.now() - abortedAt < 2000, 'inspect waited for the HTTP timeout');
+  assert.equal(isRunning(), false);
 });

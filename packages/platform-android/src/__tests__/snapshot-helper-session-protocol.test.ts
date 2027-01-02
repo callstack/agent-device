@@ -7,12 +7,27 @@ import {
   androidSnapshotHelperSessionLaunchArgs,
   isAndroidSnapshotHelperSessionCommandAcknowledged,
   parseAndroidSnapshotHelperSessionTouchResponse,
+  parseAndroidSnapshotHelperScreenshotBody,
   parseAndroidSnapshotHelperSessionSnapshotResponse,
 } from '../snapshot-helper-session-protocol.ts';
 import {
   ANDROID_SNAPSHOT_HELPER_SESSION_MODE,
   ANDROID_SNAPSHOT_HELPER_SESSION_SOCKET_PREFIX,
 } from '../snapshot-helper-types.ts';
+
+test('raw screenshot body requires an exact positive byte length', () => {
+  const body = Buffer.from([0x89, 0x00, 0xff, 0x0a]);
+  assert.deepEqual(parseAndroidSnapshotHelperScreenshotBody({ byteLength: '4' }, body), body);
+  for (const byteLength of [undefined, '', '0', '04', '-1', '4.0', '5', '3']) {
+    assert.throws(() =>
+      parseAndroidSnapshotHelperScreenshotBody(
+        byteLength === undefined ? {} : { byteLength },
+        body,
+      ),
+    );
+  }
+  assert.throws(() => parseAndroidSnapshotHelperScreenshotBody({ byteLength: '4' }, undefined));
+});
 
 test('a session launch owns one abstract socket name and the forward targets it', () => {
   // The name is a routing label derived from the port, never a credential: the helper admits a

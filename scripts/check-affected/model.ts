@@ -14,7 +14,7 @@
 //     only paths whose owning build the sources of truth cannot derive.
 //
 // Anything the model cannot confidently classify fails open to the full check
-// set: unknown paths, workflow/tooling, the selector's own sources, and
+// set: unknown paths, shared workflow/tooling, the selector's own sources, and
 // ambiguous files under an owned root that only resolve to `format` (e.g. a
 // non-.ts fixture whose owning suite cannot be derived). Existing GitHub CI
 // remains authoritative; this only optimizes local/agent feedback.
@@ -156,6 +156,41 @@ const ROOT_TOOLING = new Set([
 
 function isSelectorOwning(file: string): boolean {
   return file.startsWith('scripts/check-affected/') && !file.endsWith('.md');
+}
+
+// A gate's own checks run its private tests and implementation. Shared tooling
+// (including layering's import parser and source enumeration) still fails open.
+function toolingOwners(file: string): readonly [CheckId, ...CheckId[]] | undefined {
+  if (
+    /^scripts\/layering\/[^/]+(?:\.test|-policy|-ratchet)\.ts$/.test(file) ||
+    file === 'scripts/layering/contracts-exports.snapshot.json'
+  )
+    return ['layering'];
+  if (/^scripts\/integration-progress(?:-model(?:\.test)?)?\.ts$/.test(file))
+    return ['integration-progress'];
+  // Command docs consume the matrix sections and drift reporter.
+  if (/^scripts\/capability-matrix\/(?:annotations|generate)\.ts$/.test(file))
+    return ['capabilities-matrix', 'command-docs'];
+  if (
+    /^scripts\/capability-matrix\/(?:collect|documented-columns|run|seams|targets)\.ts$/.test(file)
+  )
+    return ['capabilities-matrix'];
+  if (file === 'scripts/command-docs/generate.ts') return ['command-docs'];
+  return undefined;
+}
+
+function toolingOwnership(file: string): SelectionReason[] | undefined {
+  const owners = toolingOwners(file);
+  if (!owners) return undefined;
+  const checks: CheckId[] = ['format', 'lint', 'typecheck', 'fallow', 'adr-citations', ...owners];
+  return checks.map((check) =>
+    reason(
+      check,
+      file,
+      'tooling:' + owners[0],
+      'static checks and the gates that exercise this tool',
+    ),
+  );
 }
 
 function isWorkflowTooling(file: string): boolean {
@@ -425,7 +460,7 @@ const replayCompatOwnership: OwnershipRule = ({ file }) => {
 //
 // `ledger.json` needs the rule for the second reason `.ad` corpus data does:
 // a non-.ts file under test/ resolves to `format` alone and would fail open.
-// (`scripts/wire-compat/` needs no branch — all of scripts/ already fails open.)
+// `scripts/wire-compat/` is shared tooling and still selects the full plan.
 const daemonWireCompatOwnership: OwnershipRule = ({ file }) => {
   if (!file.startsWith('test/wire-compat/') && !WIRE_SURFACE_FILES.includes(file)) return [];
   return [
@@ -797,6 +832,11 @@ export function selectChecks(input: SelectInput): CheckPlan {
   const docsOnlyPaths: string[] = [];
 
   for (const file of input.changedFiles) {
+    const tooling = toolingOwnership(file);
+    if (tooling) {
+      reasons.push(...tooling);
+      continue;
+    }
     const failOpen = failOpenFor(file);
     if (failOpen) {
       failOpenReasons.push(failOpen);

@@ -11,7 +11,7 @@ export type PluginReleaseDeclaration = Readonly<{ package: string }>;
 
 const DEVELOPMENT_VERSION = /^\d+\.\d+\.\d+-dev$/;
 const RELEASE_VERSION =
-  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-nightly(?:-0-22)?\.\d{8}\.[1-9]\d*)?$/;
+  /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-nightly\.\d{8}\.[1-9]\d*)?$/;
 
 /** Published first-party plugins share the core's release version. */
 export function firstPartyPluginVersion(coreVersion: string): string | undefined {
@@ -40,9 +40,9 @@ export function vettedPluginVersion(name: string, coreVersion: string): string |
 }
 
 /**
- * Source builds suggest an explicit tag for first-party plugins, which share the core's release
- * channel. Any other package keeps its bare name: it has no such tag, and the core cannot know which
- * of its releases fits.
+ * Source builds suggest the `nightly` tag for first-party plugins, which every one of them
+ * publishes from `main`. Any other package keeps its bare name: the core cannot know which of its
+ * releases fits.
  */
 export function pluginPackageSelector(
   declaration: PluginReleaseDeclaration,
@@ -51,18 +51,8 @@ export function pluginPackageSelector(
   const release = vettedExternalRelease(declaration.package);
   if (release) return `${declaration.package}@${release}`;
   return DEVELOPMENT_VERSION.test(coreVersion) && isFirstPartyPluginPackage(declaration.package)
-    ? `${declaration.package}@nightly-0.22`
+    ? `${declaration.package}@nightly`
     : declaration.package;
-}
-
-/** The global install that moves agent-device to the newest release on its own channel. */
-export function coreUpdateCommand(coreVersion: string): string {
-  const channel = coreVersion.includes('-nightly-0-22.')
-    ? 'nightly-0.22'
-    : coreVersion.includes('-nightly.')
-      ? 'nightly'
-      : 'latest';
-  return `npm install -g agent-device@${channel}`;
 }
 
 export function pluginInstallCommand(

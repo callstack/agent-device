@@ -14,16 +14,18 @@ const SWIFT_TYPECHECK_TIMEOUT_MS = 60_000;
 
 type TypecheckOutcome = { exitCode: number; stderr: string; source: string };
 
-// The three `swiftc -typecheck` invocations run in beforeAll, not in the test bodies: each is a
+// The two `swiftc -typecheck` invocations run in beforeAll, not in the test bodies: each is a
 // real compiler launch, and the unit slow-test gate budgets `packages/**` test cases far below one
 // compile. The snapshot-bridge and fold-helper
 // gates in platform-apple keep their native compiles out of test-case wall time the same way.
-// One beforeAll covers all three so the SDK probe and the two shared-source compiles are paid once
+// One beforeAll covers all three so the SDK probe and the shared-source compiles are paid once
 // per file rather than once per case.
 describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => {
   let outcomes: TypecheckOutcome[] = [];
+  let extraction: Awaited<ReturnType<typeof exerciseFrameExtraction>>;
   let exports: OverlayExportOutcome[] = [];
   let omissions: OmissionOutcome[] = [];
+  let idle: Awaited<ReturnType<typeof exerciseIdleOverlay>>;
 
   beforeAll(
     async () => {
@@ -38,10 +40,6 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
         { source: path.join(recordingTestSupportDir, 'recording-inspect.swift'), extraSources: [] },
         {
           source: path.join(recordingScriptsDir, 'recording-overlay.swift'),
-          extraSources: [sharedSupport],
-        },
-        {
-          source: path.join(recordingScriptsDir, 'recording-frames.swift'),
           extraSources: [sharedSupport],
         },
       ];
@@ -64,7 +62,9 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
         dir,
       );
       exports = await exerciseOverlayExports(tools, dir);
+      extraction = await exerciseFrameExtraction(tools, dir);
       omissions = await exerciseOverlayReferenceOmission(tools, dir);
+      idle = await exerciseIdleOverlay(tools, dir);
     },
     SWIFT_TYPECHECK_TIMEOUT_MS * 3 + 120_000,
   );
@@ -77,8 +77,36 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
     assertTypechecked(outcomes, 'recording-overlay.swift');
   });
 
-  test('recording frames Swift script typechecks', () => {
-    assertTypechecked(outcomes, 'recording-frames.swift');
+  test('frame extraction preserves request order, rounded duplicates and skipped indices', () => {
+    const { frames, skipped } = extraction;
+    assert.deepEqual(
+      frames.map((f) => [f.index, f.requestedTimeMs, f.actualTimeMs]),
+      [
+        [0, 500, 500],
+        [2, 0, 0],
+        [3, 0.1, 0],
+        [4, 500, 500],
+      ],
+    );
+    assert.deepEqual(
+      skipped.map((f) => [f.index, f.requestedTimeMs]),
+      [
+        [1, 9000],
+        [5, 8000],
+      ],
+    );
+    for (const frame of frames) {
+      assert.equal(path.basename(frame.path), `frame-000${frame.index}.png`);
+      const { width, height } = PNG.sync.read(fs.readFileSync(frame.path));
+      assert.deepEqual([width, height], [360, 270]);
+    }
+  });
+
+  test('a failed PNG write aborts the batch without a partial manifest', () => {
+    const { failed } = extraction;
+    assert.equal(failed.exitCode, 1, failed.stderr);
+    assert.equal(failed.stdout, '');
+    assert.match(failed.stderr, /Could not write frame 0/);
   });
 
   for (const transform of ['identity', 'rot90-negative-origin', 'rot90-translated']) {
@@ -92,6 +120,27 @@ describe.skipIf(process.platform !== 'darwin')('recording Swift scripts', () => 
       assert.equal(outcome.sourceBluePixels, 0, 'the fixture must not contain overlay colors');
       assert.ok(outcome.outputBluePixels! > 180, 'the touch overlay must actually draw');
       assert.ok(outcome.markerDistance! < 3, 'the asymmetric source marker must stay upright');
+    });
+  }
+
+  test('overlay encodes an idle recording without its repeated frames and keeps its length', () => {
+    assert.ok(Math.abs(idle.durationMs - 8000) < 40, `duration ${idle.durationMs}`);
+    // Players that ignore the edit list end at the last decode time.
+    assert.ok(Math.abs(idle.decodedMs - 8000) < 110, `decoded length ${idle.decodedMs}`);
+    // 240 frames on the 30 fps grid. The markers cover about 45 of them, the source changes 4.
+    assert.ok(idle.frameCount > 35 && idle.frameCount < 70, `${idle.frameCount} frames`);
+  });
+
+  for (const sample of IDLE_SAMPLES) {
+    test(`overlay of an idle recording shows ${sample.shows} at ${sample.timeMs}ms`, () => {
+      const frame = idle.frames.find((candidate) => candidate.requestedTimeMs === sample.timeMs);
+      assert.ok(frame, 'the frame must be seekable');
+      const pixels = inspectExportPixels(frame.path);
+      // The wrong composition colour curve turns this dark grey of 20 into 30.
+      assert.ok(Math.abs(pixels.bottomLuma - 20) < 6, `20 became ${pixels.bottomLuma}`);
+      assert.equal(Math.round((pixels.markerX - 7) / 100), sample.sourceFrame);
+      if (sample.touches === 0) assert.equal(pixels.bluePixels, 0);
+      else assert.ok(pixels.bluePixels > 180 * sample.touches, `${pixels.bluePixels} blue pixels`);
     });
   }
 
@@ -145,7 +194,7 @@ type OverlayExportOutcome = {
   markerDistance?: number;
 };
 
-type RecordingToolBinaries = { overlay: string; fixture: string; inspect: string };
+type RecordingToolBinaries = { frames: string; overlay: string; fixture: string; inspect: string };
 
 async function compileRecordingTools(
   compiler: string,
@@ -153,11 +202,13 @@ async function compileRecordingTools(
   sharedSupport: string,
   dir: string,
 ): Promise<RecordingToolBinaries> {
+  const frames = path.join(dir, 'frames');
   const overlay = path.join(dir, 'overlay');
   const fixture = path.join(dir, 'fixture');
   const inspect = path.join(dir, 'inspect');
   await Promise.all(
     [
+      [frames, path.join(recordingScriptsDir, 'recording-frames.swift'), sharedSupport],
       [overlay, path.join(recordingScriptsDir, 'recording-overlay.swift'), sharedSupport],
       [fixture, path.join(recordingTestSupportDir, 'recording-overlay-fixture.swift')],
       [inspect, path.join(recordingTestSupportDir, 'recording-inspect.swift')],
@@ -167,7 +218,27 @@ async function compileRecordingTools(
       });
     }),
   );
-  return { overlay, fixture, inspect };
+  return { frames, overlay, fixture, inspect };
+}
+
+async function exerciseFrameExtraction(tools: RecordingToolBinaries, dir: string) {
+  const input = path.join(dir, 'rot90-translated.mp4');
+  const extract = (output: string, times: string) =>
+    runCmd(tools.frames, ['--input', input, '--output-dir', output, '--times', times], {
+      allowFailure: true,
+      timeoutMs: 15_000,
+    });
+  const result = await extract(path.join(dir, 'samples'), '500,9000,0,0.1,500,8000');
+  assert.equal(result.exitCode, 0, result.stderr);
+  type Sample = { index: number; requestedTimeMs: number };
+  const manifest: {
+    frames: Array<Sample & { actualTimeMs: number; path: string }>;
+    skipped: Sample[];
+  } = JSON.parse(result.stdout);
+  const blocked = path.join(dir, 'blocked');
+  fs.mkdirSync(path.join(blocked, 'frame-0000.png'), { recursive: true });
+  const failed = await extract(blocked, '0,100,200');
+  return { ...manifest, failed };
 }
 
 async function exerciseOverlayExports(tools: RecordingToolBinaries, dir: string) {
@@ -237,6 +308,67 @@ async function exerciseOverlayExports(tools: RecordingToolBinaries, dir: string)
     results.push(outcome);
   }
   return results;
+}
+
+// Source frames at 0, 2000, 2020 and 6000 ms, held to 8000 ms. The close pair is what gives a real
+// capture its short minimum frame duration, and with it the 30 fps grid.
+const IDLE_FRAME_TIMES = '0,2000,2020,6000,8000';
+const IDLE_TAPS = [
+  { tMs: 0, y: 200 },
+  { tMs: 3000, y: 200 },
+  { tMs: 3200, y: 450 },
+  { tMs: 7000, y: 200 },
+];
+const IDLE_SAMPLES = [
+  { timeMs: 200, sourceFrame: 0, touches: 1, shows: 'a marker from the first frame' },
+  { timeMs: 1950, sourceFrame: 0, touches: 0, shows: 'the still screen before a change' },
+  { timeMs: 2100, sourceFrame: 2, touches: 0, shows: 'the change' },
+  { timeMs: 3300, sourceFrame: 2, touches: 2, shows: 'two overlapping markers' },
+  { timeMs: 3750, sourceFrame: 2, touches: 0, shows: 'no marker after the last one ends' },
+  { timeMs: 5950, sourceFrame: 2, touches: 0, shows: 'the still screen after a marker' },
+  { timeMs: 6050, sourceFrame: 3, touches: 0, shows: 'the last change' },
+  { timeMs: 7200, sourceFrame: 3, touches: 1, shows: 'a marker after the last source frame' },
+  { timeMs: 7980, sourceFrame: 3, touches: 0, shows: 'the still ending' },
+];
+
+async function exerciseIdleOverlay(tools: RecordingToolBinaries, dir: string) {
+  const source = path.join(dir, 'idle.mp4');
+  const output = path.join(dir, 'idle-overlay.mp4');
+  const eventsPath = path.join(dir, 'idle.json');
+  const reference = { referenceWidth: 480, referenceHeight: 640 };
+  fs.writeFileSync(
+    eventsPath,
+    JSON.stringify({
+      events: IDLE_TAPS.map((tap) => ({ kind: 'tap', x: 240, ...tap, ...reference })),
+    }),
+  );
+  const run = (tool: string, args: string[]) => runCmd(tool, args, { timeoutMs: 15_000 });
+  await run(tools.fixture, [source, 'identity', IDLE_FRAME_TIMES]);
+  await run(tools.overlay, ['--input', source, '--output', output, '--events', eventsPath]);
+  const inspectDir = path.join(dir, 'idle-inspect');
+  await run(tools.inspect, ['--input', output, '--events', eventsPath, '--output-dir', inspectDir]);
+  const {
+    durationMs,
+    decodedMs,
+    frameCount,
+  }: Record<'durationMs' | 'decodedMs' | 'frameCount', number> = JSON.parse(
+    fs.readFileSync(path.join(inspectDir, 'manifest.json'), 'utf8'),
+  );
+  const times = IDLE_SAMPLES.map((sample) => sample.timeMs).join(',');
+  const extracted = await run(tools.frames, [
+    '--input',
+    output,
+    '--output-dir',
+    path.join(dir, 'idle-frames'),
+    '--times',
+    times,
+    '--max-width',
+    '640',
+  ]);
+  const { frames }: { frames: Array<{ requestedTimeMs: number; path: string }> } = JSON.parse(
+    extracted.stdout,
+  );
+  return { durationMs, decodedMs, frameCount, frames };
 }
 
 type OmissionOutcome = {
@@ -351,8 +483,10 @@ function inspectExportPixels(framePath: string) {
       markerY += Math.floor(i / png.width);
     }
   }
+  const bottom = png.data.subarray(((png.height - 20) * png.width + png.width / 2) * 4);
   return {
     luma: luma / (png.width * png.height),
+    bottomLuma: 0.299 * bottom[0]! + 0.587 * bottom[1]! + 0.114 * bottom[2]!,
     bluePixels,
     markerX: markerX / markerPixels,
     markerY: markerY / markerPixels,

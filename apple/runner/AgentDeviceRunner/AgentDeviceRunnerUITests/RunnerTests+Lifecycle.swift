@@ -229,8 +229,9 @@ extension RunnerTests {
     firstInteractionWindow = firstInteractionWindow?.attributedToActivation()
   }
 
+  /// `stateTimeoutMs` is how long reads may wait for XCTest to see the relaunched app; nil waits not.
   @MainActor
-  func resetTargetAfterExternalRelaunch() -> Response {
+  func resetTargetAfterExternalRelaunch(stateTimeoutMs: Double? = nil) -> Response {
     // The wire carries no bundle, so the window is attributed to the binding being dropped; with
     // none bound it matches whichever bundle activates next.
     let announcedBundleId = mainOwned.bundleId
@@ -240,7 +241,10 @@ extension RunnerTests {
     // old PID before refreshCachedTargetIfProcessChanged can observe it.
     clearSnapshotXCTestChannelPenalty(reason: "external_app_relaunch")
     clearPrivateAXAcceptedDepth(reason: "external_app_relaunch")
-    beginFirstInteractionStabilization(origin: .announcedRelaunch(bundleId: announcedBundleId))
+    beginFirstInteractionStabilization(
+      origin: .announcedRelaunch(bundleId: announcedBundleId),
+      stateDeadline: stateTimeoutMs.map { ProcessInfo.processInfo.systemUptime + $0 / 1000 }
+    )
     return Response(ok: true, data: DataPayload(message: "target reset"))
   }
 
@@ -372,11 +376,27 @@ extension RunnerTests {
   /// The `.existingApp` refusal: `activate()` on a not-running app is a bare launch, which would drop
   /// the URL of a launch SpringBoard still holds behind its "Open in …?" confirmation; see
   /// `APP_NOT_RUNNING_RUNNER_CODE` (#2852).
-  func notRunningRefusal(command: Command, bundleId: String) -> Response? {
+  func relaunchAdmission(command: Command, bundleId: String) -> RelaunchAdmission {
 #if os(iOS)
-    guard command.traits.launchPolicy == .existingApp,
-      XCUIApplication(bundleIdentifier: bundleId).state == .notRunning
-    else { return nil }
+    let target = XCUIApplication(bundleIdentifier: bundleId)
+    guard command.traits.launchPolicy == .existingApp, target.state == .notRunning else {
+      return .immediate
+    }
+    if awaitAnnouncedRelaunch(state: { target.state }) { return .afterWait }
+    return .refused(notRunningResponse(command: command, bundleId: bundleId))
+#else
+    return .immediate
+#endif
+  }
+
+  enum RelaunchAdmission {
+    case immediate
+    /// The app was not running at first and came to the foreground while the command waited.
+    case afterWait
+    case refused(Response)
+  }
+
+  func notRunningResponse(command: Command, bundleId: String) -> Response {
     NSLog(
       "AGENT_DEVICE_RUNNER_READ_TARGET_NOT_RUNNING bundle=%@ command=%@",
       bundleId,
@@ -390,13 +410,26 @@ extension RunnerTests {
         hint: "Reads do not launch the app. Relaunch it with open; if a system prompt such as a deep-link confirmation holds its launch, read its buttons with alert get, then answer it with alert accept --label \"<open button>\" or alert dismiss --label \"<cancel button>\"."
       )
     )
-#else
-    return nil
-#endif
   }
 
+  /// XCTest can still report `.notRunning` for a short time after the daemon relaunched the app: up
+  /// to about 0.4 s on an iPad (6th generation). The daemon sends a state timeout only for the devices
+  /// that need this. The announcement names the app the runner last held, not the one that was opened,
+  /// so any bundle waits. The deadline is fixed when the relaunch is announced, so an app that really
+  /// exited delays its refusals only until then. Only the foreground state admits: a command admitted
+  /// here never activates the app.
+  func awaitAnnouncedRelaunch(state: () -> XCUIApplication.State) -> Bool {
+    guard let deadline = firstInteractionWindow?.stateDeadline else { return false }
+    while ProcessInfo.processInfo.systemUptime < deadline {
+      sleepFor(0.05)
+      if state() == .runningForeground { return true }
+    }
+    return false
+  }
+
+  /// `activates: false` only binds the target, so it can never launch an app that has exited.
   @MainActor
-  func activateTarget(bundleId: String, reason: String) -> XCUIApplication {
+  func activateTarget(bundleId: String, reason: String, activates: Bool = true) -> XCUIApplication {
     let target = sessionApplication(bundleId: bundleId)
     let initialState = target.state
     NSLog(
@@ -412,7 +445,7 @@ extension RunnerTests {
         "AGENT_DEVICE_RUNNER_ACTIVATE_SKIPPED bundle=%@ reason=already_foreground",
         bundleId
       )
-    } else {
+    } else if activates {
       // Read the other app's pid before activating: after `activate()` that app is gone from the
       // active set, so the fact would describe the repair instead of the state it repaired (#2682).
       let otherActiveApplicationPid = soleOtherActiveApplicationPid(excluding: Self.processIdentifier(of: target))
@@ -561,6 +594,8 @@ extension RunnerTests {
 
     let readyUptime: TimeInterval
     let origin: Origin
+    /// Until when a command may wait for XCTest to see the relaunched app; nil when none may.
+    var stateDeadline: TimeInterval?
 
     func attributedToActivation() -> FirstInteractionWindow {
       FirstInteractionWindow(readyUptime: readyUptime, origin: .activation)
@@ -577,10 +612,14 @@ extension RunnerTests {
 
   /// Start the post-activation settling window. Measured from now, so the time the caller spends
   /// getting back to us counts towards it instead of being charged twice.
-  func beginFirstInteractionStabilization(origin: FirstInteractionWindow.Origin = .activation) {
+  func beginFirstInteractionStabilization(
+    origin: FirstInteractionWindow.Origin = .activation,
+    stateDeadline: TimeInterval? = nil
+  ) {
     firstInteractionWindow = FirstInteractionWindow(
       readyUptime: ProcessInfo.processInfo.systemUptime + firstInteractionAfterActivateDelay,
-      origin: origin
+      origin: origin,
+      stateDeadline: stateDeadline
     )
   }
 

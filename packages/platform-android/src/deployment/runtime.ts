@@ -1,4 +1,5 @@
 import type {
+  AddMediaInput,
   AppDeploymentInput,
   AppDeploymentInstaller,
   AppDeploymentResult,
@@ -18,6 +19,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { ensureAndroidReady } from '../readiness/runtime.ts';
+import { addAndroidMedia } from '../media/add-media.ts';
 import { classifyAndroidAppTarget } from '../open-target.ts';
 import {
   inferAndroidAppName,
@@ -33,12 +35,19 @@ const unsupportedLeaf = Object.freeze({
   reason: PLATFORM_RUNTIME_REASONS.unsupportedPlatformLeaf.reason,
 } as const);
 
+const mediaUnsupportedOnTv = Object.freeze({
+  available: false,
+  reason: PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
+  hint: 'media add supports Android phones, tablets and emulators, not Android TV.',
+} as const);
+
 export function androidAppDeploymentFacts(device: DeviceInfo): Readonly<{
   deployApp: RuntimeOperationFact;
   materializeAppSource: RuntimeOperationFact;
   deployMaterializedApp: RuntimeOperationFact;
   sendPushNotification: RuntimeOperationFact;
   pullAppGroupFile: RuntimeOperationFact;
+  addMedia: RuntimeOperationFact;
   uninstallApp: RuntimeOperationFact;
 }> {
   const fact = androidDeployFact(device);
@@ -48,6 +57,7 @@ export function androidAppDeploymentFacts(device: DeviceInfo): Readonly<{
     deployMaterializedApp: fact,
     sendPushNotification: fact,
     pullAppGroupFile: unsupportedLeaf,
+    addMedia: fact.available && device.target === 'tv' ? mediaUnsupportedOnTv : fact,
     uninstallApp: fact,
   });
 }
@@ -73,6 +83,12 @@ export function createAndroidAppDeploymentOperations(params: {
       await pushAndroidNotification(host, device, input, signal),
     uninstallApp: async (input: AppUninstallInput) =>
       await uninstallAndroidApp(host, device, input, signal),
+    ...(facts.addMedia.available
+      ? {
+          addMedia: async (input: AddMediaInput) =>
+            await addAndroidMedia(host, device, input, signal),
+        }
+      : {}),
   });
 }
 

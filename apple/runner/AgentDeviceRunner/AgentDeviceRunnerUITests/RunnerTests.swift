@@ -51,6 +51,8 @@ final class RunnerTests: XCTestCase {
   var doneExpectation: XCTestExpectation?
   var transportConnections: [ObjectIdentifier: NWConnection] = [:]
   let shutdownResponseWrites = DispatchGroup()
+  /// Pending self-stop of a runner that `close` kept. Read and written on `transportQueue` only.
+  var idleStop: DispatchWorkItem?
   let transportQueue = DispatchQueue(label: "agent-device.runner.transport")
   let commandExecutionQueue = DispatchQueue(label: "agent-device.runner.commands")
   let app = XCUIApplication()
@@ -261,6 +263,9 @@ final class RunnerTests: XCTestCase {
   var privateAXAcquisitionOverrideForTesting: (() -> SnapshotAcquisition?)?
   var blockingSystemModalPresenceOverrideForTesting: Bool?
   var modalElementsQueryOverrideForTesting: (() -> [XCUIElement])?
+  // Counts the deadline-checked modal reads, so a test can prove that their number does not depend on
+  // the screen behind an alert. Production never compiles this property.
+  var modalReadCountForTesting = 0
   // Stands in for the platform's blocking-system-modal host application in a unit test: a host
   // bundle id the macOS host cannot construct. Unset builds `systemModalHostApp`'s own host.
   // Production never compiles this property.
@@ -323,6 +328,7 @@ final class RunnerTests: XCTestCase {
   }
 
   override func tearDown() {
+    stopRecordingIfNeeded()
     transportQueue.sync { closeTransport() }
     super.tearDown()
   }
@@ -339,7 +345,8 @@ final class RunnerTests: XCTestCase {
   ]
 
   /// XCTest's wording for a query that hung. It must keep reaching `record(_:)`: a read that holds
-  /// its issues records this one again.
+  /// its issues records this one again, except `recording_frame`, which runs on a background timer
+  /// outside any command and holds all issues so a timed-out frame does not tear down the runner.
   static let hungQueryIssueWording = "Timed out while evaluating UI query"
 
   static func isHungQueryIssueDescription(_ description: String) -> Bool {

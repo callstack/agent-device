@@ -49,8 +49,8 @@ export type PrepareMetroRuntimeResult = {
 /**
  * `transport` says which channel delivered the reload: `http` for the classic GET /reload route,
  * `message-socket` for the /message websocket broadcast used when the server has no HTTP reload
- * route (Expo). `status`/`body` always describe the HTTP probe; on the websocket path `reloadUrl`
- * is the ws(s) message-socket URL.
+ * route (Expo). `status`/`body` describe the HTTP probe (`status` is `0` when the probe timed out
+ * without answering); on the websocket path `reloadUrl` is the ws(s) message-socket URL.
  */
 export type ReloadMetroResult = {
   reloaded: true;

@@ -41,6 +41,7 @@ import { parseBooleanLiteral } from '@agent-device/kernel/source-value';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 
 import {
+  getRequestDeadlineMs,
   getRequestReadOnlyDeadlineMs,
   getRequestSignal,
   isRequestCanceled,
@@ -129,6 +130,7 @@ export const appleRunnerHost: AppleRunnerHost = {
   parseBooleanLiteral,
   isRecord,
   emitRequestProgress,
+  getRequestDeadlineMs,
   getRequestReadOnlyDeadlineMs,
   getRequestSignal,
   isRequestCanceled,
@@ -139,6 +141,10 @@ export const appleRunnerHost: AppleRunnerHost = {
   enableIosSimulatorAppAccessibility: async (device) => {
     const { enableIosSimulatorAppAccessibility } = await import('./ios-simulator-accessibility.ts');
     await enableIosSimulatorAppAccessibility(device);
+  },
+  assertLocalRunnerPermitted: async (device) => {
+    const { assertLocalRunnerPermitted } = await import('../simulator-native-only.ts');
+    assertLocalRunnerPermitted(device);
   },
   readApplePlistJson,
   hasScopedAppleToolProvider,

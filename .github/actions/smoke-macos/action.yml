@@ -65,9 +65,7 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # The steps below drive the packed entry point, which refuses to run without the build it
-        # ships beside it, and `plugins add` is a CLI command.
-        pnpm build
+        # The calling smoke job builds the CLI before it starts the macOS phase.
         pnpm --filter @agent-device/macos pack --out "$RUNNER_TEMP/macos-plugin.tgz"
         mkdir -p "$RUNNER_TEMP/agent-device-replay-plugins"
         export AGENT_DEVICE_HOME="$RUNNER_TEMP/agent-device-replay-plugins"

@@ -144,7 +144,7 @@ extension RunnerTests {
         return Response(ok: false, error: ErrorPayload(message: message))
       }
     }
-#if os(iOS) && targetEnvironment(simulator)
+#if os(iOS)
     let observeKeyboard = !xCTestUnavailable && Self.textEntryKeyboardSettleApplies(
       repairMode: textEntryMode, text: text
     )
@@ -168,18 +168,9 @@ extension RunnerTests {
       return textEntryFailureResponse(failure)
     }
     if textResult.verified == false {
-      return Response(
-        ok: false,
-        error: ErrorPayload(
-          code: RunnerPassThroughErrorCode.textEntryMismatch,
-          message: "text entry read-back did not match the requested text",
-          hint: textEntryMode == .replacement
-            ? Self.replacementMismatchHint(observedText: textResult.observedText)
-            : nil
-        )
-      )
+      return Self.textEntryMismatchResponse(textEntryMode: textEntryMode, textResult: textResult)
     }
-#if os(iOS) && targetEnvironment(simulator)
+#if os(iOS)
     if observeKeyboard {
       settleTextEntryKeyboard(
         app: activeApp,
@@ -225,10 +216,37 @@ extension RunnerTests {
     return Response(ok: true, data: data)
   }
 
+  /// Formats a `TEXT_ENTRY_MISMATCH` reply. Only a replacement fill on a readable, unambiguous
+  /// field publishes `actual`; a field showing its placeholder string omits `actual`, like an
+  /// unreadable field, and keeps the placeholder hint.
+  static func textEntryMismatchResponse(
+    textEntryMode: TextTypingRepairMode,
+    textResult: TextEntryResult
+  ) -> Response {
+    let isReplacement = textEntryMode == .replacement
+    return Response(
+      ok: false,
+      error: ErrorPayload(
+        code: RunnerPassThroughErrorCode.textEntryMismatch,
+        message: "text entry read-back did not match the requested text",
+        hint: isReplacement
+          ? Self.replacementMismatchHint(
+            observedText: textResult.observedText, placeholderText: textResult.placeholderText
+          )
+          : nil,
+        actual: isReplacement && textResult.placeholderText == nil ? textResult.observedText : nil
+      )
+    )
+  }
+
   /// A field that reads back empty after the text was typed never received it. The usual cause is
   /// an overlay, such as a sheet or a development menu, that took the focus tap and the typing.
-  static func replacementMismatchHint(observedText: String?) -> String {
+  /// A field that shows its placeholder string does not say whether it is empty.
+  static func replacementMismatchHint(observedText: String?, placeholderText: String? = nil) -> String {
     let retry = "If it needs correction, retry fill with the full text and --delay-ms \(TextEntryTiming.recoveryDelayMilliseconds)."
+    if let placeholderText {
+      return "The field shows its placeholder \"\(placeholderText)\", so its value cannot tell whether it is empty or holds that text; an empty web field reports its placeholder as its value. Check the field with screenshot before retrying. \(retry)"
+    }
     if observedText?.isEmpty == true {
       return "The field read back empty, so the tap may have landed on an overlay above it, such as a sheet or a development menu. Run snapshot -i and close the overlay before retrying. \(retry)"
     }

@@ -228,6 +228,74 @@ test('a boot that exited early does not wipe a restored runner artifact', async 
   assert.equal(mockEnsureRunnerSession.mock.calls.length, 1);
 });
 
+test('a listener EADDRINUSE early exit restarts on a fresh session for read-only commands', async () => {
+  const collidedSession = makeRunnerSession({ port: 54277, state: 'starting' });
+  const freshSession = makeRunnerSession({ port: 54278, state: 'starting' });
+
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(collidedSession)
+    .mockResolvedValueOnce(freshSession);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(
+      runnerConnectFailure(
+        'xcodebuild_exited_early',
+        'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
+        {
+          reason: 'runner_listener_port_in_use',
+          dispatched: 'no',
+          port: 54277,
+        },
+      ),
+    )
+    .mockResolvedValueOnce({ nodes: [] });
+
+  const result = await runAppleRunnerCommand(IOS_SIMULATOR, { command: 'snapshot' });
+
+  assert.deepEqual(result, { nodes: [] });
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+  assert.deepEqual(mockInvalidateRunnerSession.mock.calls[0], [
+    collidedSession,
+    'runner_connect_failed_before_command_send',
+  ]);
+  assert.equal(mockExecuteRunnerCommandWithSession.mock.calls[1]?.[1], freshSession);
+});
+
+test('prepareIosRunner retries a listener EADDRINUSE early exit without marking the artifact bad', async () => {
+  const collidedSession = makeRunnerSession({
+    port: 54277,
+    xctestrunPath: '/tmp/restored.xctestrun',
+    xctestrunArtifact: makeRunnerArtifact({ xctestrunPath: '/tmp/restored.xctestrun' }),
+  });
+  const freshSession = makeRunnerSession({
+    port: 54278,
+    xctestrunPath: '/tmp/restored.xctestrun',
+    xctestrunArtifact: makeRunnerArtifact({ xctestrunPath: '/tmp/restored.xctestrun' }),
+  });
+
+  mockEnsureRunnerSession
+    .mockResolvedValueOnce(collidedSession)
+    .mockResolvedValueOnce(freshSession);
+  mockExecuteRunnerCommandWithSession
+    .mockRejectedValueOnce(
+      runnerConnectFailure(
+        'xcodebuild_exited_early',
+        'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
+        {
+          reason: 'runner_listener_port_in_use',
+          dispatched: 'no',
+          port: 54277,
+        },
+      ),
+    )
+    .mockResolvedValueOnce({ currentUptimeMs: 1234 });
+
+  const prepared = await prepareIosRunner(IOS_SIMULATOR, { healthTimeoutMs: 90_000 });
+
+  assert.deepEqual(prepared.runner, { currentUptimeMs: 1234 });
+  assert.equal(mockEnsureRunnerSession.mock.calls.length, 2);
+  assert.equal(mockMarkRunnerXctestrunArtifactBadForRun.mock.calls.length, 0);
+});
+
 for (const status of [502, 503, 504]) {
   for (const operation of ['mutation preflight', 'cold read', 'preparation'] as const) {
     test(`forwarding ${status} exhaustion retains the run during ${operation}`, async () => {

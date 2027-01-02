@@ -45,15 +45,7 @@ static NSString *captureScenario;
 }
 @end
 
-@interface XCAccessibilityElement : NSObject
-+ (instancetype)elementWithProcessIdentifier:(pid_t)pid;
-- (void *)AXUIElement;
-@end
-
-@implementation XCAccessibilityElement
-+ (instancetype)elementWithProcessIdentifier:(pid_t)pid { return [self new]; }
-- (void *)AXUIElement { return (__bridge void *)self; }
-@end
+static CFTypeRef createApplication(pid_t pid) { return CFBridgingRetain([NSObject new]); }
 
 // Equal exactly when the token is, like the AXUIElement references a native snapshot carries.
 @interface FixtureElement : NSObject
@@ -94,14 +86,7 @@ static NSArray *siblingNodes(NSString *scenario)
   return @[one, siblingNode(unrelated, @"Search", @[]), other];
 }
 
-@interface XCTAccessibilityFramework : NSObject
-- (instancetype)initForRemoteAccess;
-- (id)userTestingSnapshotForElement:(id)element options:(NSDictionary *)options error:(NSError **)error;
-@end
-
-@implementation XCTAccessibilityFramework
-- (instancetype)initForRemoteAccess { return [super init]; }
-- (id)userTestingSnapshotForElement:(id)element options:(NSDictionary *)options error:(NSError **)error
+static id snapshot(id element, NSDictionary *options, NSError **error)
 {
   captureCount++;
   requestedAttributes = options[@"attributes"];
@@ -144,8 +129,8 @@ static NSArray *siblingNodes(NSString *scenario)
     NSUInteger requested = [options[@"maxDepth"] unsignedIntegerValue];
     if (requested > 4) {
       if (error) *error = [NSError errorWithDomain:@"AX" code:-25201 userInfo:@{@"accessibility-error": @(-25201)}];
-      if ([captureScenario isEqual:@"depth-wrapper"]) {
-        if (error) *error = [NSError errorWithDomain:@"com.apple.dt.xctest.automation-support.error" code:5 userInfo:nil];
+      if ([captureScenario isEqual:@"depth-timeout"]) {
+        if (error) *error = [NSError errorWithDomain:@"AX" code:-25216 userInfo:nil];
       }
       return nil;
     }
@@ -189,7 +174,7 @@ static NSArray *siblingNodes(NSString *scenario)
     // measurable during it, so only a proof taken after the probe can see that.
     if ([options[@"maxDepth"] isEqual:@0]) {
       systemApplicationElement = nil;
-      return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @YES } };
+      return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @9: @YES } };
     }
     return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @"UIDimmingView", @2: @"fixture app" },
               @"UIAccessibilitySnapshotKeyElement": element,
@@ -199,7 +184,7 @@ static NSArray *siblingNodes(NSString *scenario)
     // The responder read asks for one attribute of the app element alone.
     if ([options[@"maxDepth"] isEqual:@0]) {
       BOOL named = ![captureScenario isEqual:@"keyboard-no-responder"];
-      return @{ @"UIAccessibilitySnapshotKeyAttributes": named ? @{ @0: [FixtureElement new] } : @{} };
+      return @{ @"UIAccessibilitySnapshotKeyAttributes": named ? @{ @11: [FixtureElement new] } : @{} };
     }
     // The numbers of the frame, automation type and traits attributes; 19 is a keyboard, bit 21 is focus.
     BOOL focused = [captureScenario isEqual:@"keyboard-focused-input"];
@@ -216,7 +201,7 @@ static NSArray *siblingNodes(NSString *scenario)
   if ([captureScenario hasPrefix:@"duo-"]) {
     // The dimming view's interaction probe is the last native read, after the acquisition's proof.
     BOOL dimming = [captureScenario isEqual:@"duo-folded-at-final-proof"];
-    if (dimming && [options[@"maxDepth"] isEqual:@0]) return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @0: @YES } };
+    if (dimming && [options[@"maxDepth"] isEqual:@0]) return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @9: @YES } };
     return @{ @"UIAccessibilitySnapshotKeyAttributes": dimming ? @{ @0: @"UIDimmingView", @2: @"fixture app" } : @{ @2: @"fixture app" },
               @"UIAccessibilitySnapshotKeyElement": element,
               @"UIAccessibilitySnapshotKeyChildren": @[ @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @6: [NSObject new] },
@@ -225,7 +210,19 @@ static NSArray *siblingNodes(NSString *scenario)
   return @{ @"UIAccessibilitySnapshotKeyAttributes": @{ @2: @"fixture app" },
             @"UIAccessibilitySnapshotKeyChildren": @[] };
 }
-@end
+static int requestingClient;
+static void setRequestingClient(int client) { requestingClient = client; }
+
+static int copyAttribute(CFTypeRef element, int attribute, CFTypeRef parameter, CFTypeRef *value)
+{
+  NSDictionary *options = (__bridge NSDictionary *)parameter;
+  if (requestingClient != 2 || attribute != 95006 || ![options[@"traverseFromParentsToChildren"] boolValue]) abort();
+  requestingClient = 0;
+  NSError *error = nil;
+  id result = snapshot((__bridge id)element, options, &error);
+  if (result) *value = CFBridgingRetain(result);
+  return result ? 0 : (int)error.code;
+}
 
 @interface FixtureRuntime : BridgeRuntime
 @end
@@ -259,25 +256,30 @@ static void showFoldedDevice(BOOL folded)
 {
   panelReads++;
   if (foldsDuringRead && panelReads > 1) fixturePanels.firstObject.lit = YES;
-  return fixturePanels;
+  // Each read measures new panels, so a later read cannot change the panel that an earlier one accepted.
+  NSMutableArray<SnapshotBridgePanel *> *panels = [NSMutableArray array];
+  for (SnapshotBridgePanel *panel in fixturePanels) [panels addObject:fixturePanel(panel.points, panel.primary, panel.lit)];
+  return fixturePanels ? panels : nil;
 }
 - (BOOL)contentIsTurnedOnPanel:(SnapshotBridgePanel *)panel
 {
-  require(panel == fixturePanels.lastObject, @"only the matched secondary panel may be asked for its orientation");
+  require(panel.displayId == fixturePanels.lastObject.displayId, @"only the matched secondary panel may be asked for its orientation");
   orientationReads++;
-  return [captureScenario isEqual:@"duo-turned"] || (turnsDuringRead && orientationReads > 1);
+  return [captureScenario hasPrefix:@"duo-turned"] != (turnsDuringRead && orientationReads > 1);
 }
 - (BOOL)assertAutomationMode:(BOOL)wanted { return YES; }
 @end
 
-static NSDictionary *defaultParameters(void) { return @{}; }
-static NSArray *attributeNumbers(NSArray *names)
+static NSNumber *attributeNumber(NSString *name)
 {
-  NSMutableArray *numbers = [NSMutableArray array];
-  for (NSUInteger index = 0; index < names.count; index++) {
-    [numbers addObject:[names[index] isEqual:@"XC_kAXXCAttributeChildren"] ? @(childrenAttributeNumber) : @(index)];
-  }
-  return numbers;
+  if ([name isEqual:@"kAXXCParameterizedAttributeUserTestingSnapshotParameterized"]) return [captureScenario isEqual:@"client-attribute-missing"] ? nil : @95006;
+  if ([name isEqual:@"kAXXCAttributeChildren"]) return @(childrenAttributeNumber);
+  NSArray *attributes = @[@"ElementType", @"ElementBaseType", @"Label", @"Value", @"PlaceholderValue",
+                          @"Identifier", @"Frame", @"AutomationType", @"Traits",
+                          @"IsUserInteractionEnabled", @"VisiblePoint", @"ResponderElement"];
+  for (NSUInteger i = 0; i < attributes.count; ++i)
+    if ([name isEqual:[@"kAXXCAttribute" stringByAppendingString:attributes[i]]]) return @(i);
+  return nil;
 }
 // The app window's own box, which turns with the interface while the AXRuntime frames stay upright.
 static CGRect fixtureWindowFrame;
@@ -342,11 +344,25 @@ Class fixtureLookUpClass(const char *name)
   return panelClass ? FixtureDisplay.class : NSClassFromString(@(name));
 }
 
-void *fixtureDlopen(const char *path, int mode) { return NULL; }
+static bool accessibilityEnabled;
+static int enableCalls;
+static bool isEnabled(void) { return accessibilityEnabled; }
+static void setEnabled(bool value) { accessibilityEnabled = value; enableCalls++; }
+
+void *fixtureDlopen(const char *path, int mode)
+{
+  if (strstr(path, "XCTest") || strstr(path, "XCTAutomationSupport") || strstr(path, "XCUIAutomation")) abort();
+  return NULL;
+}
 void *fixtureDlsym(void *handle, const char *symbol)
 {
-  if (!strcmp(symbol, "XCTDefaultSnapshotParameters")) return (void *)defaultParameters;
-  if (!strcmp(symbol, "XCAXAccessibilityAttributesForStringAttributes")) return (void *)attributeNumbers;
+  if (!strcmp(symbol, "_AXSApplicationAccessibilityEnabled")) return (void *)isEnabled;
+  if (!strcmp(symbol, "_AXSApplicationAccessibilitySetEnabled")) return (void *)setEnabled;
+  if ([captureScenario isEqual:@"client-missing"] && !strcmp(symbol, "_AXSetRequestingClient")) return NULL;
+  if (!strcmp(symbol, "_AXUIElementCreateAppElementWithPid")) return (void *)createApplication;
+  if (!strcmp(symbol, "AXUIElementCopyParameterizedAttributeValue")) return (void *)copyAttribute;
+  if (!strcmp(symbol, "_AXSetRequestingClient")) return (void *)setRequestingClient;
+  if (!strcmp(symbol, "AXAttributeForXCAttribute")) return (void *)attributeNumber;
   if (!strcmp(symbol, "AXValueGetType")) return (void *)valueType;
   if (!strcmp(symbol, "AXValueGetValue")) return (void *)valueGet;
   return NULL;
@@ -369,6 +385,19 @@ int main(int argc, const char *argv[])
   @autoreleasepool {
     require(argc == 2, @"one capture scenario is required");
     NSString *scenario = @(argv[1]);
+    if ([scenario hasPrefix:@"client-"]) {
+      captureScenario = scenario;
+      accessibilityEnabled = [scenario isEqual:@"client-enabled"];
+      NSString *setupError = nil;
+      BridgeRuntime *client = [[FixtureRuntime alloc] initWithError:&setupError];
+      if ([scenario hasSuffix:@"missing"]) {
+        require(!client && setupError.length && !enableCalls, @"missing AX bindings must refuse before changing accessibility");
+      } else {
+        require(client && accessibilityEnabled, @"the live AX server must be enabled");
+        require(enableCalls == ([scenario isEqual:@"client-enabled"] ? 0 : 1), @"enable only an inactive AX server");
+      }
+      return 0;
+    }
     if ([scenario hasPrefix:@"panels-"]) {
       // The displays an unfolded iPhone Duo Simulator lists; the TV output is not a built-in panel.
       fixtureDisplays = @[ fixtureDisplay(1, 0, CGSizeMake(1398, 2034), 0), fixtureDisplay(2, 1, CGSizeZero, 0),
@@ -476,6 +505,10 @@ int main(int argc, const char *argv[])
         // The continuation found fewer children than the first read counted: the tree changed.
         if ([scenario isEqual:@"depth-incomplete"]) expectedCode = @"snapshot-tree-changed";
       }
+      if ([scenario isEqual:@"depth-timeout"]) {
+        expectedCode = @"application-timeout";
+        expectedCaptures = 1;
+      }
       if ([scenario isEqual:@"depth-owner-change"]) {
         replacementApplication = system;
         expectedCode = @"foreground-owner-changed";
@@ -519,15 +552,15 @@ int main(int argc, const char *argv[])
       if ([scenario isEqual:@"duo-one-panel"]) fixturePanels = @[ fixturePanel(CGSizeMake(466, 678), YES, YES) ];
       if ([scenario isEqual:@"duo-unmeasured"]) fixturePanels = nil;
       foldsDuringRead = [scenario isEqual:@"duo-folds-during-read"];
-      turnsDuringRead = [scenario isEqual:@"duo-turns-during-read"];
-      BOOL turned = [scenario isEqual:@"duo-turned"];
+      turnsDuringRead = [scenario hasPrefix:@"duo-turn"] && [scenario hasSuffix:@"-during-read"];
       // AXRuntime reports the full panel for a Split View pane too; only the pane's own window is narrow.
-      BOOL pane = [scenario isEqual:@"duo-split-pane"];
-      BOOL landscape = pane || [scenario isEqual:@"duo-landscape"];
+      BOOL pane = [scenario hasSuffix:@"split-pane"];
+      BOOL landscape = pane || [scenario containsString:@"landscape"];
       fixtureWindowFrame = pane ? CGRectMake(0, 0, 469, 669) : landscape ? CGRectMake(0, 0, 951, 669) : CGRectMake(0, 0, 669, 951);
-      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded"] containsObject:scenario];
-      expectedCode = served ? nil : landscape || turned ? @"window-coordinate-space-unresolved" : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : @"app-window-not-full-screen";
-      expectedCaptures = served || landscape || foldsDuringRead || turnsDuringRead ? 1 : 0;
+      BOOL served = [@[@"duo-unfolded", @"duo-proof-unfolded", @"duo-turned-landscape"] containsObject:scenario];
+      BOOL unspanned = landscape || [scenario isEqual:@"duo-turned-upright-window"];
+      expectedCode = served ? nil : foldsDuringRead || turnsDuringRead ? @"app-window-geometry-unproven" : unspanned ? @"window-coordinate-space-unresolved" : @"app-window-not-full-screen";
+      expectedCaptures = served || unspanned || foldsDuringRead || turnsDuringRead ? 1 : 0;
     } else if ([scenario hasPrefix:@"owner-lost-"]) {
       replacementApplication = system;
       expectedCode = @"foreground-owner-changed";
@@ -553,10 +586,12 @@ int main(int argc, const char *argv[])
       expectedCode = @"foreground-owner-changed";
       expectedCaptures = 1;
     } else {
-      require([@[@"covered", @"missing", @"malformed"] containsObject:scenario], @"unknown scenario");
+      require([@[@"covered", @"missing", @"zero-pid", @"malformed"] containsObject:scenario], @"unknown scenario");
       primaryApplication = [scenario isEqualToString:@"covered"] ? system :
           [scenario isEqualToString:@"missing"] ? nil : @"invalid";
-      expectedCode = @"foreground-owner-unverified";
+      if ([scenario isEqual:@"zero-pid"]) primaryApplication = [AXElement new];
+      expectedCode = [scenario isEqual:@"missing"] || [scenario isEqual:@"zero-pid"]
+          ? @"foreground-owner-unavailable" : @"foreground-owner-unverified";
     }
 
     NSString *setupError = nil;
@@ -577,7 +612,7 @@ int main(int argc, const char *argv[])
     NSDictionary *result = [runtime snapshotForProcess:42 read:read requestId:@"capture-1" generation:@"generation-1" error:&error];
     if (expectedCode) {
       require(result == nil, @"refused capture must not publish the app tree");
-      require([error[@"error_kind"] isEqual:([expectedCode isEqual:@"application-server-unavailable"] ? @"application_unavailable" : ([expectedCode isEqual:@"snapshot-tree-malformed"] || [expectedCode isEqual:@"snapshot-tree-changed"]) ? @"malformed_tree" : [expectedCode isEqual:@"continuation-budget-exhausted"] ? @"reader_unavailable" : @"unsupported")], @"refusal must preserve the typed failure kind");
+      require([error[@"error_kind"] isEqual:([expectedCode isEqual:@"application-timeout"] ? @"application_not_responding" : [expectedCode isEqual:@"application-server-unavailable"] ? @"application_unavailable" : ([expectedCode isEqual:@"snapshot-tree-malformed"] || [expectedCode isEqual:@"snapshot-tree-changed"]) ? @"malformed_tree" : [expectedCode isEqual:@"continuation-budget-exhausted"] ? @"reader_unavailable" : @"unsupported")], @"refusal must preserve the typed failure kind");
       require([error[@"error_code"] isEqual:expectedCode], @"refusal must name the ownership phase");
       require([error[@"requestId"] isEqual:@"capture-1"], @"refusal must preserve request identity");
     } else {
@@ -630,7 +665,11 @@ int main(int argc, const char *argv[])
     // One read answers ownership and window placement before acquisition, the first request needs no
     // read of its own, each later request reads once, and so does the check after acquisition.
     if (expectedCode && [expectedCode isEqual:@"app-window-not-full-screen"]) require(orientationReads == 0, @"a window that fills no secondary panel must not cost an orientation read");
-    if ([scenario isEqual:@"duo-turned"]) require(orientationReads == 1, @"a turned panel is refused by its first orientation read");
+    if ([scenario isEqual:@"duo-turned-landscape"]) {
+      CGRect root = CGRectNull;
+      CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)result[@"tree"][@"XC_kAXXCAttributeFrame"], &root);
+      require(CGRectEqualToRect(root, CGRectMake(0, 0, 951, 669)), @"a turned root must take the box of its first window");
+    }
     if ([scenario isEqual:@"full-screen"]) require(panelReads == 0, @"an app that fills the system app's screen must not cost a panel read");
     if ([scenario isEqual:@"stable"]) require(primaryAppReads == 2, @"a one-request capture reads the primary app twice");
     if ([scenario isEqual:@"wide-continuation"]) require(primaryAppReads == 3, @"a continuation reads the primary app once more");

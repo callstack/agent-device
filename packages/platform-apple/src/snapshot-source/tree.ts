@@ -4,7 +4,7 @@ import {
   isPositiveFiniteRect,
   isRectVisibleInViewport,
 } from '@agent-device/kernel/rect';
-import type { RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
+import type { Point, RawSnapshotNode, Rect } from '@agent-device/kernel/snapshot';
 import type { IosViewportEvidence } from '@agent-device/contracts/ios-snapshot';
 import { snapshotSourceError } from './errors.ts';
 import { isQuarterTurnedWindowFrame } from './window-coordinate-space.ts';
@@ -23,6 +23,7 @@ const ATTRIBUTE = Object.freeze({
   automationType: 'XC_kAXXCAttributeAutomationType',
   traits: 'XC_kAXXCAttributeTraits',
   userInteractionEnabled: 'XC_kAXXCAttributeIsUserInteractionEnabled',
+  visiblePoint: 'XC_kAXXCAttributeVisiblePoint',
   children: 'XC_kAXXCAttributeChildren',
 });
 
@@ -293,6 +294,7 @@ function nodeFacts(
   const selected = traits === undefined || (traits & SELECTED_TRAIT) === 0n ? undefined : true;
   const focused = traits === undefined || (traits & KEYBOARD_FOCUS_TRAIT) === 0n ? undefined : true;
   const userInteractionEnabled = optionalBoolean(value[ATTRIBUTE.userInteractionEnabled]);
+  const visiblePoint = pointFromGuest(value[ATTRIBUTE.visiblePoint]);
   // Trimmed like the runner's `placeholderText`: a whitespace placeholder is no placeholder.
   const placeholder = optionalString(value[ATTRIBUTE.placeholder])?.trim();
   return {
@@ -318,6 +320,7 @@ function nodeFacts(
     ...(selected === undefined ? {} : { selected }),
     ...(focused === undefined ? {} : { focused }),
     ...(userInteractionEnabled === undefined ? {} : { userInteractionEnabled }),
+    ...(visiblePoint === undefined ? {} : { visiblePoint }),
     depth,
   };
 }
@@ -375,6 +378,22 @@ function frameFromGuest(value: unknown): Rect | undefined {
   const [x, y, width, height] = numbers as [number, number, number, number];
   if (width < 0 || height < 0) throw snapshotSourceError('malformed-tree', 'frame-invalid');
   return { x, y, width, height };
+}
+
+function pointFromGuest(value: unknown): Point | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw snapshotSourceError('malformed-tree', 'visible-point-invalid');
+  const x = value.X;
+  const y = value.Y;
+  if (
+    typeof x !== 'number' ||
+    !Number.isFinite(x) ||
+    typeof y !== 'number' ||
+    !Number.isFinite(y)
+  ) {
+    throw snapshotSourceError('malformed-tree', 'visible-point-invalid');
+  }
+  return { x, y };
 }
 
 function viewportFromRoot(root: RawSnapshotNode | undefined): IosViewportEvidence {

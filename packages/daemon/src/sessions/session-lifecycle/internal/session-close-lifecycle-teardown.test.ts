@@ -401,6 +401,7 @@ test('a lease scope mismatch still closes the app and runner before returning a 
     device: IOS_SIMULATOR,
     appId: 'com.example.app',
     values: expect.objectContaining({ metroHost: '127.0.0.1' }),
+    endingSession: true,
   });
   expect(platformResourceCleanup.retainExecutionHostAfterClose).toHaveBeenCalledWith(
     expect.objectContaining({ leaseWillEnd: true }),

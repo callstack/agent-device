@@ -6,11 +6,19 @@ import ObjectiveC.runtime
 private enum RunnerTargetActivationSpy {
   static var state: XCUIApplication.State = .unknown
   static var activationCount = 0
+  /// Read in order, before `state`, by the app this bundle id names.
+  static var sequence: (bundleId: String, states: [XCUIApplication.State])?
 }
 
 private final class RunnerTargetActivationStub: NSObject {
   @objc var state: XCUIApplication.State {
-    RunnerTargetActivationSpy.state
+    // The runner reads other apps too, such as SpringBoard; only the named one uses the sequence.
+    guard let sequence = RunnerTargetActivationSpy.sequence else {
+      return RunnerTargetActivationSpy.state
+    }
+    guard (value(forKey: "bundleID") as? String) == sequence.bundleId, !sequence.states.isEmpty
+    else { return RunnerTargetActivationSpy.state }
+    return RunnerTargetActivationSpy.sequence?.states.removeFirst() ?? .unknown
   }
 
   @objc func activate() {
@@ -45,6 +53,7 @@ extension RunnerTests {
       method_setImplementation(stateMethod, originalStateImplementation)
       method_setImplementation(activateMethod, originalActivateImplementation)
       RunnerTargetActivationSpy.state = .unknown
+      RunnerTargetActivationSpy.sequence = nil
       RunnerTargetActivationSpy.activationCount = 0
       invalidateCachedTarget(reason: "unit_test_cleanup")
     }
@@ -121,6 +130,64 @@ extension RunnerTests {
       XCTAssertEqual(firstInteractionWindow?.origin, .announcedRelaunch(bundleId: "com.example.app"))
       XCTAssertLessThan(measureStabilizationDuration(), firstInteractionAfterActivateDelay * 0.75)
       XCTAssertNil(firstInteractionWindow)
+    }
+  }
+
+  @MainActor
+  func testAnnouncedRelaunchWaitsForTheAppStateToCatchUp() {
+    _ = resetTargetAfterExternalRelaunch(stateTimeoutMs: 2_000)
+    defer { firstInteractionWindow = nil }
+    var states: [XCUIApplication.State] = [
+      .notRunning, .unknown, .runningBackground, .runningForeground,
+    ]
+
+    XCTAssertTrue(awaitAnnouncedRelaunch { states.removeFirst() })
+    XCTAssertTrue(states.isEmpty)
+  }
+
+  @MainActor
+  func testOnlyACurrentAnnouncedRelaunchWaits() {
+    defer { firstInteractionWindow = nil }
+    let windows: [FirstInteractionWindow?] = [
+      nil,
+      FirstInteractionWindow(readyUptime: .infinity, origin: .activation),
+      // A simulator or an XCTest-backed iPhone: the daemon sent no state timeout.
+      FirstInteractionWindow(
+        readyUptime: .infinity, origin: .announcedRelaunch(bundleId: "com.example.app")),
+      FirstInteractionWindow(
+        readyUptime: 0,
+        origin: .announcedRelaunch(bundleId: "com.example.app"),
+        stateDeadline: ProcessInfo.processInfo.systemUptime)
+    ]
+    for window in windows {
+      firstInteractionWindow = window
+      XCTAssertFalse(
+        awaitAnnouncedRelaunch {
+          XCTFail("must not poll for \(String(describing: window))")
+          return .runningForeground
+        })
+    }
+  }
+
+  @MainActor
+  func testReadThatWaitedNeverStartsAnAppThatExitedAgain() throws {
+    let command = try runnerCommandFixture(
+      #"{"command":"findText","text":"x","appBundleId":"com.example.app"}"#)
+    withStubbedTargetActivation {
+      _ = resetTargetAfterExternalRelaunch(stateTimeoutMs: 2_000)
+      RunnerTargetActivationSpy.state = .notRunning
+      // The app starts, is seen once in the foreground, and crashes.
+      RunnerTargetActivationSpy.sequence = (
+        "com.example.app", [.notRunning, .notRunning, .runningForeground]
+      )
+
+      guard case .response(let response) = prepareActiveCommandContext(command: command) else {
+        return XCTFail("a read of an exited app must be refused")
+      }
+
+      XCTAssertEqual(RunnerTargetActivationSpy.sequence?.states, [])
+      XCTAssertEqual(response.error?.code, RunnerWireErrorCode.appNotRunning)
+      XCTAssertEqual(RunnerTargetActivationSpy.activationCount, 0)
     }
   }
 

@@ -14,6 +14,10 @@
       "consequence": "window-not-full-screen"
     },
     {
+      "code": "foreground-owner-unavailable",
+      "consequence": "foreground-registration"
+    },
+    {
       "code": "foreground-owner-unverified",
       "consequence": "foreground-ownership"
     },
@@ -79,7 +83,6 @@
     "empty-response",
     "foreground-owner-geometry-invalid",
     "foreground-owner-pid-invalid",
-    "foreground-owner-unavailable",
     "frame-invalid",
     "frame-limit-exceeded",
     "frame-limit-invalid",
@@ -127,7 +130,8 @@
     "unexpected-host-error",
     "unknown",
     "user-interaction-invalid",
-    "verb-not-supported"
+    "verb-not-supported",
+    "visible-point-invalid"
   ],
   "runnerSessionScoped": ["bridge-reader-wedged"]
 }

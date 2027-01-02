@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  assertLocalRunnerPermitted,
   runCmdStreaming,
   emitDiagnostic,
   emitRequestProgress,
@@ -427,14 +428,14 @@ export function runnerPrepProcessChildren(
  * waiting for any more, and never reaches a build another live caller is still waiting on. This
  * is #3193's protection carried by a structural fact rather than a lookup of whether some
  * request id still resolves to a live signal (#3220). A build no start owns — a cache prewarm's
- * direct artifact build — is nobody's to cancel, so a canceler stops it too.
+ * direct artifact build — serves every later start, so only a teardown or its own budget ends it.
  */
 export function runnerPrepProcessChildrenWithoutLiveOwner(
   deviceId?: string,
 ): readonly ExecBackgroundResult['child'][] {
   return prepProcessEntries(deviceId)
     .filter(
-      (entry) => entry.startAdmission === undefined || !hasRunnerStartOwner(entry.startAdmission),
+      (entry) => entry.startAdmission !== undefined && !hasRunnerStartOwner(entry.startAdmission),
     )
     .map((entry) => entry.child);
 }
@@ -517,6 +518,7 @@ export async function ensureXctestrunArtifact(
     forceRunnerXctestrunRebuild?: boolean;
   } & ExternalXctestRunnerOptions,
 ): Promise<RunnerXctestrunArtifact> {
+  await assertLocalRunnerPermitted(device);
   const external = resolveExternalXctestrunArtifact(options);
   if (external) return external;
 

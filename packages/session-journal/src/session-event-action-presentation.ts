@@ -30,12 +30,13 @@ export function buildInstallActionSummary(action: SessionAction): string {
   return `${verb} ${readInstalledAppLabel(action.result ?? {}) ?? 'app'}`;
 }
 
-/** The argumentless commands whose summary reads nothing from the result. */
+/** The commands whose summary reads nothing from the arguments or the result. */
 const FIXED_ACTION_SUMMARIES: Readonly<Record<string, string>> = {
   [PUBLIC_COMMANDS.home]: 'Went home',
   [PUBLIC_COMMANDS.appSwitcher]: 'Opened app switcher',
   [PUBLIC_COMMANDS.actionButton]: 'Pressed Action Button',
   [PUBLIC_COMMANDS.shake]: 'Shook the device',
+  [PUBLIC_COMMANDS.media]: 'Added a photo or video to the gallery',
 };
 
 export function buildStructuredActionSummary(action: SessionAction): string | undefined {

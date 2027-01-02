@@ -32,12 +32,12 @@ import {
   launchFailureHint,
 } from './launch-diagnostics.ts';
 import type { ApplicationLaunchReport } from '@agent-device/contracts/interactor-types';
-import { ensureBootedSimulator } from './simulator.ts';
+import { ensureBootedSimulator, readSimulatorBootState } from './simulator.ts';
 import { runXcrun, type ScopedSimctlCommand } from './tool-provider.ts';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import { macOsDesktop } from './macos-desktop.ts';
 import { resolveIosApp } from './app-resolution.ts';
-import { buildSimctlArgsForDevice } from './simctl.ts';
+import { buildSimctlArgsForDevice, isSimctlStateOff } from './simctl.ts';
 
 const IOS_SIMULATOR_CONSOLE_CAPTURE_MS = 25_000;
 // `simctl openurl` keeps only this many bytes of a URL and still exits 0.
@@ -108,6 +108,8 @@ export async function openIosApp(
             ...(options?.terminateRunningApp ? { terminateRunningApp: true } : {}),
           });
         } else {
+          await assertNotSystemSurfaceHost(bundleId);
+          await ensureBootedSimulator(device);
           await terminateIosSimulatorApp(device, bundleId);
         }
       }
@@ -300,12 +302,20 @@ export async function closeIosApp(
     return;
   }
   const bundleId = await resolveIosApp(device, app);
+  await assertNotSystemSurfaceHost(bundleId);
   if (device.kind === 'simulator') {
-    await terminateIosSimulatorApp(device, bundleId);
+    try {
+      await terminateIosSimulatorApp(device, bundleId);
+    } catch (error) {
+      // A simulator that is off runs no app, so there is nothing left to close. Close never boots it.
+      const state = await readSimulatorBootState(device, {
+        timeoutMs: IOS_SIMULATOR_TERMINATE_TIMEOUT_MS,
+      }).catch(() => null);
+      if (!isSimctlStateOff(state)) throw error;
+    }
     return;
   }
 
-  await assertNotSystemSurfaceHost(bundleId);
   await resolveIosPhysicalDeviceControl(device).terminateApp(device, bundleId, {
     runnerOptions,
     runRunnerCommand: runAppleRunnerCommand,
@@ -332,8 +342,6 @@ async function assertNotSystemSurfaceHost(bundleId: string): Promise<void> {
 }
 
 async function terminateIosSimulatorApp(device: DeviceInfo, bundleId: string): Promise<void> {
-  await assertNotSystemSurfaceHost(bundleId);
-  await ensureBootedSimulator(device);
   const terminateArgs = buildSimctlArgsForDevice(device, ['terminate', device.id, bundleId]);
   const result = await runXcrun(terminateArgs, {
     allowFailure: true,
@@ -407,10 +415,10 @@ async function launchIosSimulatorApp(
     );
   } catch (error) {
     if (isSimulatorLaunchFBSError(error)) {
-      const appError = error as AppError;
       const probe = await probeSimulatorLaunchContext(device, bundleId);
       const reason = classifyLaunchFailure(probe);
-      appError.details = { ...appError.details, hint: launchFailureHint(reason) };
+      const hint = `${launchFailureHint(reason)} Device: ${device.name}.`;
+      error.details = { ...error.details, hint };
     }
     throw error;
   }

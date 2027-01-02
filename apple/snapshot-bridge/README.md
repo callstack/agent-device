@@ -7,9 +7,10 @@ private runtime binding lives in `SnapshotBridgeRuntime.m`. It is compiled for t
 and is never downloaded, pre-signed, or built by npm installation. It serves
 iPhone and iPad Simulators, which both run the iOS Simulator runtime (#3844).
 
-The guest process uses the `XCTAccessibilityFramework` remote-access client
-from the simulator runtime and the `userTestingSnapshotForElement:options:error:`
-snapshot API. Requests and responses are length-prefixed JSON frames:
+The guest process and the runner use AXRuntime to request the user-testing
+snapshot. The guest binds no XCTest framework. A new simulator can lack a
+live accessibility server. The reader enables application accessibility
+when the runtime reports that it is disabled. Requests and responses are length-prefixed JSON frames:
 
 ```text
 uint32 big-endian byte length
@@ -40,6 +41,47 @@ Objective-C runtime, invokes dynamically discovered selectors, and contains
 Objective-C shim for those operations, adding another native boundary. Keeping
 the guest in Objective-C also allows direct lazy compilation with `clang`
 without an Xcode project or Swift module for private headers.
+
+## Framework boundary
+
+The local guest loads AXRuntime directly. It starts no XCTest session, test bundle or xcodebuild process.
+The bridge sets AXSettings.automationEnabled because the primary app can read empty without it.
+On a hosted simulator the provider still runs the same reader inside its XCTest runner.
+
+## Native-only daemon
+
+`AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY=1` in the daemon's environment is experimental.
+The daemon then never builds, adopts, prewarms, or starts the XCTest runner for a local iPhone or iPad Simulator.
+Provider Simulators, physical devices, and the other Apple platforms do not change.
+
+- `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
+- Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
+- `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
+- A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
+  It opens no circuit, so the next capture reads the bridge again.
+- A capture joins a bridge build that is still running. The build's deadline or the request's cancellation ends the wait.
+
+These captures have no source in this mode:
+
+- An app with visible remote content, such as a web view (`remote-content-boundary`).
+- A registered system surface, or its host process that outlives its sheet (`system-surface-presented`).
+- No primary foreground owner (`foreground-owner-unavailable`).
+- A system alert or another foreground owner over the app (`foreground-owner-unverified`).
+- A change of foreground owner during capture (`foreground-owner-changed`).
+- An app in an iPadOS window (`app-window-not-full-screen`).
+- An app whose orientation differs from its window geometry (`window-coordinate-space-unresolved`).
+- SpringBoard, observe-only, and custom-action captures.
+
+An `open` of a custom-scheme URL cannot read or answer the simulator's `Open in` prompt.
+If the app is not observable afterwards, `open` reports `launchConfirmationProbeFailure: unsupported`.
+Check the Simulator for a prompt before you retry the URL.
+
+Both modes allow up to three seconds for a cold automation client or an empty primary owner to register.
+A different owner normally has one second to give way.
+In native-only mode, a launch can use the registration window while another process still owns the foreground.
+A change during acquisition always uses the shorter deadline.
+
+`isNativeOnlyIosSimulator` in `packages/platform-apple/src/simulator-native-only.ts` owns the mode.
 
 ## Startup
 
@@ -111,15 +153,16 @@ only if all of these conditions are true:
 - The app's frame fills the lit panel in the same scale.
 
 During a fold, both panels are lit, so the reader refuses.
-For such a read, the reader keeps the identity of the accepted panel, and proves the same panel again before each
-continuation and after acquisition. If the app then fills another panel, the reader refuses the read.
+For such a read, the reader keeps the identity of the accepted panel and whether it is turned, and proves both again
+before each continuation and after acquisition. If the app then fills another panel, or the panel turned through a
+quarter, the reader refuses the read.
 The two frames stay upright when the interface turns, but the app's windows turn.
-If the lit panel reports `rot90` or `rot270`, the reader returns `window-coordinate-space-unresolved` before
-it reads the tree, and landscape stays on XCTest.
+If the lit panel reports `rot90` or `rot270`, the app's first window must span the panel turned through a quarter.
+The nodes below that window already use its space, so the reader publishes the window's box as the root's box.
 `CADisplay` caches this orientation, so the reader updates that panel's display before each read of it.
 The reader reads the orientation only of the secondary panel that the app fills, never on another frame mismatch.
-An unknown orientation proves nothing. The reader then reads the tree, and returns the same refusal if the first
-window does not span the upright panel.
+An unknown orientation counts as upright. If the first window does not span the panel as it is turned, such as in a
+Split View pane, the reader returns `window-coordinate-space-unresolved`.
 The host cannot replace this check: it accepts a turned SwiftUI app and a Split View pane, because neither has a
 window that is the quarter turn of the viewport that the host reads.
 
@@ -147,6 +190,7 @@ The only cheap service read is device orientation, which differs from the app's 
 Thus, the host decoder counts window roots that report the app's box turned through a quarter.
 If it finds one, it refuses the capture (`window-coordinate-space-unresolved`, kind `unsupported`), and the route uses the runner, which reads the orientation.
 This refusal is evidence about the screen, so it has capture scope.
+On an unfolded iPhone Duo, the reader already gave the root the box of the turned first window, so the decoder does not refuse a full-screen landscape app there ([Window placement](#window-placement)).
 
 ## Tree changes between reads
 

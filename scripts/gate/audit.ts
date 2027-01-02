@@ -8,7 +8,7 @@ import {
   REPORTING_SCRIPTS,
   UNPROVABLE_OWNERS,
 } from './declarations.ts';
-import { categories, checkUnits, covered, scriptUnits, type Model } from './model.ts';
+import { categories, checkUnits, createCoverage, scriptUnits, type Model } from './model.ts';
 
 export type Failure = { readonly assertion: string; readonly message: string };
 
@@ -59,10 +59,13 @@ function fail(assertion: string, message: string): Failure {
 // exemptions differ in kind: UNPROVABLE_OWNERS says "it runs, this loader cannot see it",
 // MANUAL_ONLY_OWNERS says "nothing runs it automatically" — and check.ts reports the latter by
 // name so the gap is read as a gap.
-function unowned(model: Model, declarations: GateDeclarations): Failure[] {
+function unowned(
+  covered: ReturnType<typeof createCoverage>,
+  declarations: GateDeclarations,
+): Failure[] {
   const exempt = { ...declarations.unprovable, ...declarations.manualOnly };
   return CHECK_CATALOG.flatMap((spec) => {
-    const result = covered(spec, null, model);
+    const result = covered(spec, null);
     if (result.covered || spec.id in exempt) return [];
     const missing = result.missing.length > 0 ? result.missing.join(', ') : '(no units resolved)';
     return [
@@ -173,13 +176,17 @@ function laneSurfaces(model: Model): Failure[] {
 // exempt in `unowned`: no path can reach a lane nothing starts, and check.ts already prints
 // those checks by name on every run. Repeating the gap once per path that selects them would
 // only bury the real path-coverage findings.
-function pathCoverage(model: Model, declarations: GateDeclarations): Failure[] {
+function pathCoverage(
+  model: Model,
+  covered: ReturnType<typeof createCoverage>,
+  declarations: GateDeclarations,
+): Failure[] {
   const exempt = { ...declarations.unprovable, ...declarations.manualOnly };
   return categories(model).flatMap((category) =>
     category.checks.flatMap((id) => {
       const spec = CHECK_CATALOG.find((entry) => entry.id === id);
       if (!spec || id in exempt) return [];
-      const result = covered(spec, category.path, model);
+      const result = covered(spec, category.path);
       if (result.covered) return [];
       return [
         fail(
@@ -234,12 +241,13 @@ function orphanProjects(model: Model): Failure[] {
 }
 
 export function audit(model: Model, declarations: GateDeclarations = DECLARED): Failure[] {
+  const covered = createCoverage(model);
   return [
-    ...unowned(model, declarations),
+    ...unowned(covered, declarations),
     ...manualOnly(model, declarations.manualOnly),
     ...gateIds(model),
     ...laneSurfaces(model),
-    ...pathCoverage(model, declarations),
+    ...pathCoverage(model, covered, declarations),
     ...unregisteredSuites(model),
     ...orphanProjects(model),
   ];

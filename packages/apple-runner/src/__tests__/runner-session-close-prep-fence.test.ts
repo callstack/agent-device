@@ -334,6 +334,34 @@ test('a session prewarm queued by a request that already ended reuses its failed
   assert.equal(mockBuildForTesting.mock.calls.length, 1);
 });
 
+test('canceling a start that waits for a cache preparation leaves that build to the next start', async () => {
+  const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-shared-prep-sim' };
+  const request = new AbortController();
+  const { signal } = request;
+  appleRunnerTestHost.update({
+    getRequestSignal: (id?: string) => (id === 'open-1' ? signal : undefined),
+  });
+  const preparation = prewarmAppleRunnerCache(device, { buildRequest: signal });
+  await vi.waitFor(() => assert.equal(builds.length, 1));
+  const waiting = ensureRunnerSession(device, { requestId: 'open-1', signal }).catch(
+    (error: unknown) => error,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  request.abort(createRequestCanceledError());
+  assert.ok(isRequestCanceledError(await waiting), 'the canceled open does not wait for the build');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  assert.equal(mockSignalProcessGroupBestEffort.mock.calls.length, 0, 'the build was not signaled');
+  assert.equal(runnerPrepProcessChildren(device.id).length, 1, 'the build still runs');
+  assert.equal(mockBuildForTesting.mock.calls.length, 1, 'there is only one build');
+
+  await releaseIosRunnerOnClose(device.id, { retain: false });
+  assert.equal(runnerPrepProcessChildren(device.id).length, 0, 'close still ends the build');
+  builds[0]!.kill();
+  await preparation;
+});
+
 test('the clock-anchor read of a recording builds in the log that a later step names', async () => {
   const device = { ...IOS_ADMISSION_SIMULATOR, id: 'runner-clock-anchor-sim' };
   const { signal } = new AbortController();

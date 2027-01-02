@@ -74,7 +74,7 @@ export function resolveSelectorChainWithPolicy(
     return list.matchedNodes.length > 1 ? ambiguousFromList(list) : resolvedFromList(list);
   }
 
-  // `disambiguate` / `fail-closed`: the uniqueness knobs are named in exactly
+  // `disambiguate` / `same-text` / `fail-closed`: the uniqueness knobs are named in exactly
   // one place (#1630). `resolveSelectorChainDomain` visits each alternative
   // once and reports both the winning resolution AND the first alternative
   // that matched anything (`firstMatch`) from that SAME pass — previously this

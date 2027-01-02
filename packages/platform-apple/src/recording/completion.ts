@@ -27,20 +27,18 @@ export async function completeAppleRecording(params: {
   if (snapshot.invalidatedReason && !snapshot.showTouches) {
     throw new Error(`recording invalidated: ${snapshot.invalidatedReason}`);
   }
-  let finalization;
-  try {
-    finalization = await host.screenRecording.finalize.complete({
+  const finalization = await asAppErrorAsync(() =>
+    host.screenRecording.finalize.complete({
       outputPath: snapshot.outPath,
+      startedAt: snapshot.startedAt,
       showTouches:
         snapshot.invalidatedReason || snapshot.overlaySkipped ? false : snapshot.showTouches,
       gestureEvents: snapshot.gestureEvents,
       exportQuality: snapshot.exportQuality ?? 'medium',
       ...(snapshot.fps === undefined ? {} : { fps: snapshot.fps }),
       targetLabel,
-    });
-  } catch (error) {
-    throw asAppError(error, 'COMMAND_FAILED');
-  }
+    }),
+  );
   const warnings = [
     ...(finalization.warning ? [finalization.warning] : []),
     ...(recorderWarning ? [recorderWarning] : []),
@@ -94,6 +92,8 @@ export async function finalizeAppleRecordingFromCollected(
     finalization = await asAppErrorAsync(() =>
       host.screenRecording.finalize.complete({
         outputPath: exportPath,
+        outputWritten: true,
+        startedAt: snapshot.startedAt,
         showTouches:
           overlayUnavailability === undefined && !snapshot.overlaySkipped && snapshot.showTouches,
         gestureEvents: snapshot.gestureEvents,

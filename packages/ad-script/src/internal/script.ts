@@ -350,7 +350,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (isClickLikeCommand(command)) {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     const target = parsed.positionals[0];
     if (target === undefined) return action;
@@ -374,7 +374,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'fill') {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     if (!hasFillTargetAndText(parsed.positionals)) {
       action.positionals = parsed.positionals;
@@ -401,20 +401,17 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
   }
 
   if (command === 'get') {
-    const sub = args[0];
-    const target = args[1];
+    const { positionals, flags } = parseReplayCommandFlags(command, args, quoted);
+    action.flags = flags;
+    const [sub, target, label] = positionals;
     if (sub === undefined || target === undefined) {
-      action.positionals = args;
-      return action;
-    }
-    if (target.startsWith('@')) {
+      action.positionals = positionals;
+    } else if (target.startsWith('@')) {
       action.positionals = [sub, stripRecordedRefGeneration(target)];
-      if (args[2]) {
-        action.result = { refLabel: args[2] };
-      }
-      return action;
+      if (label) action.result = { refLabel: label };
+    } else {
+      action.positionals = [sub, positionals.slice(1).join(' ')];
     }
-    action.positionals = [sub, args.slice(1).join(' ')];
     return action;
   }
 
@@ -425,7 +422,7 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     command === 'fold' ||
     command === 'keyboard'
   ) {
-    const parsed = parseReplaySeriesFlags(command, args);
+    const parsed = parseReplaySeriesFlags(command, args, quoted);
     Object.assign(action.flags, parsed.flags);
     action.positionals = parsed.positionals;
     return action;
@@ -485,24 +482,25 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
     return action;
   }
 
-  if (command === 'find' || command === 'is') {
-    // An `is text` assertion can expect the literal string "--raw" and also request --raw.
-    const parsed = parseReplayCommandFlags(command, args, command === 'is' ? quoted : undefined);
+  if (command === 'find' || command === 'is' || command === 'wait') {
+    const waitInput =
+      command === 'wait'
+        ? extractReplayWaitTimeout(args, quoted)
+        : { args, quoted, timeoutMs: undefined };
+    const parsed = parseReplayCommandFlags(command, waitInput.args, waitInput.quoted);
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals;
+    const positionals =
+      waitInput.timeoutMs === undefined
+        ? parsed.positionals
+        : [...parsed.positionals, waitInput.timeoutMs];
+    action.positionals = command === 'wait' ? positionals.map(stripWaitRefGeneration) : positionals;
     return action;
   }
 
-  if (command === 'scroll' || command === 'wait') {
-    // #3197: these two commands carry their own flags in the script grammar, so
-    // a script can hunt for an off-screen target (`scroll down --until <selector>`)
-    // and scope a capture (`wait <selector> --raw`) the same way the CLI does.
+  if (command === 'scroll') {
     const parsed = parseReplayCommandFlags(command, args);
-
     Object.assign(action.flags, parsed.flags);
-    action.positionals = parsed.positionals.map(
-      command === 'wait' ? stripWaitRefGeneration : stripRecordedRefGeneration,
-    );
+    action.positionals = parsed.positionals.map(stripRecordedRefGeneration);
     return action;
   }
 
@@ -513,6 +511,33 @@ function parseReplayScriptLine(line: string, lineNumber: number): SessionAction 
       ? args.map((token) => stripRecordedRefGeneration(token))
       : args;
   return action;
+}
+
+function extractReplayWaitTimeout(
+  args: string[],
+  quoted?: readonly boolean[],
+): { args: string[]; quoted: readonly boolean[] | undefined; timeoutMs: string | undefined } {
+  const nextArgs: string[] = [];
+  const nextQuoted: boolean[] = [];
+  let timeoutMs: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const token = args[index]!;
+    const isQuoted = quoted?.[index] === true;
+    const value = args[index + 1];
+    if (!isQuoted && token === '--timeout' && value !== undefined && /^\d+$/.test(value)) {
+      timeoutMs = value;
+      index += 1;
+      continue;
+    }
+    nextArgs.push(token);
+    nextQuoted.push(isQuoted);
+  }
+  const hasTarget = nextArgs.length > 0;
+  const stableMissingQuiet = nextArgs[0] === 'stable' && nextArgs.length < 2;
+  if (timeoutMs === undefined || !hasTarget || stableMissingQuiet) {
+    return { args, quoted, timeoutMs: undefined };
+  }
+  return { args: nextArgs, quoted: quoted ? nextQuoted : undefined, timeoutMs };
 }
 
 /**

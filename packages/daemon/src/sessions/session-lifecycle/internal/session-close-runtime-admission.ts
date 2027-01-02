@@ -25,3 +25,16 @@ export function admitCloseRuntime(
     ? admitRuntimeUse({ ...request, use: closeApplicationWithRuntimeHintClearUse })
     : admitRuntimeUse({ ...request, use: closeApplicationRuntimeUse });
 }
+
+/**
+ * A provider that cannot stop another app now refuses here, before any teardown, so the session
+ * stays intact and the close can run again.
+ */
+export async function requireReadyForNamedClose(
+  { owner, operations }: CloseRuntime,
+  app: string | undefined,
+  sessionApp: string | undefined,
+): Promise<void> {
+  if (owner.kind !== 'provider-runtime' || !app || app === sessionApp) return;
+  await operations.ensureReady?.({});
+}

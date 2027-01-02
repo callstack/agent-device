@@ -6,6 +6,7 @@ import type {
   DeviceInventoryProvider,
   DeviceLease,
   LeaseLifecycleProvider,
+  ProviderLeaseRelease,
   LeaseLifecycleContext,
   ProviderAppCatalogHandler,
   ProviderDeviceInstallOptions,
@@ -175,7 +176,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
     release: async (lease) => {
       if (lease.leaseProvider !== this.provider) return undefined;
       try {
-        return { release: 'confirmed', provider: await this.release(lease) };
+        return { release: 'confirmed', ...(await this.release(lease)) };
       } catch (error) {
         return { release: 'unknown', error };
       }
@@ -830,7 +831,7 @@ class LimrunRuntimeImplementation implements ProviderDeviceRuntime {
   private async release(
     lease: DeviceLease,
     requireEvidence = false,
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<Pick<ProviderLeaseRelease, 'provider' | 'download'> | undefined> {
     // Take this lease before importing the release module.
     const owner = this.leases.get(lease.leaseId);
     const disposal = owner === undefined ? undefined : this.take(owner, 'release');

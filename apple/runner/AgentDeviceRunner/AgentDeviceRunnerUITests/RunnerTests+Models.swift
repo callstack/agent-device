@@ -49,6 +49,8 @@ enum CommandType: String, Codable, CaseIterable {
   case activate
   case terminate
   case targetReset
+  /// Ends the runner after `durationMs` without another command; any later command cancels it.
+  case idleStop
   case shutdown
 }
 
@@ -73,7 +75,7 @@ enum CommandLaunchPolicy: Equatable {
   /// Refuses with `APP_NOT_RUNNING` rather than starting a stopped app, because `activate()` on a
   /// not-running app is a bare launch (#2852). The refusal is about a session app, so it answers an
   /// explicitly requested bundle id; a request naming no app has no session app to refuse. It is
-  /// enforced on iOS only: `notRunningRefusal` is `#if os(iOS)`, the platform that can read an app's
+  /// enforced on iOS only: `relaunchAdmission` is `#if os(iOS)`, the platform that can read an app's
   /// state without launching it. Off iOS these commands keep the activation route they had before
   /// this axis existed, and no refusal can occur there.
   /// On macOS the policy also decides the foreground question: a read of an app that is running
@@ -367,7 +369,7 @@ extension Command {
         ? .presentedSurfaceQuery
         : .presentedSurfaceMutation
 
-    case .recordStop, .uptime, .terminate, .targetReset, .shutdown:
+    case .recordStop, .uptime, .terminate, .targetReset, .idleStop, .shutdown:
       return .runnerLifecycle
 
     case .pasteboardWrite:
@@ -599,6 +601,8 @@ struct DataPayload: Codable {
   /// The alert a recorded `accept` or `dismiss` choice refusal saw, as its live reply carried it.
   var lifecycleErrorAlertTitle: String?
   var lifecycleErrorAlertButtons: [String]?
+  /// The field value a recorded `TEXT_ENTRY_MISMATCH` read back, as its live reply carried it.
+  var lifecycleErrorActual: String?
   var visible: Bool?
   var wasVisible: Bool?
   var dismissed: Bool?
@@ -864,6 +868,9 @@ struct ErrorPayload: Codable {
   /// new navigation bar title: that title before the tap and after it.
   var barTitleBefore: String? = nil
   var barTitleAfter: String? = nil
+  /// Only on an iOS replacement `TEXT_ENTRY_MISMATCH` for a readable, unambiguous field: the
+  /// settled read-back value. Absent when the field is unreadable or shows its placeholder string.
+  var actual: String? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
@@ -873,6 +880,7 @@ struct ErrorPayload: Codable {
     case alertButtons
     case barTitleBefore
     case barTitleAfter
+    case actual
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {

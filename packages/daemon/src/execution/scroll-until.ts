@@ -11,9 +11,15 @@ import {
 import { SCROLL_REASONS } from '@agent-device/contracts/scroll-reasons';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
-import type { Rect, SnapshotNode } from '@agent-device/kernel/snapshot';
+import { isPositiveFiniteRect } from '@agent-device/kernel/rect';
+import { centerOfRect, type Rect, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { sparseCaptureQuality } from '@agent-device/selectors/absence-observation';
-import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import {
+  createSnapshotVisibility,
+  findNearestScrollableAncestor,
+  isUsefulVisibilityAnchor,
+  type SnapshotVisibility,
+} from '@agent-device/contracts/snapshot';
 import { evaluateIsPredicate } from '@agent-device/selectors';
 import { resolveSelectorPipeline } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
@@ -34,6 +40,8 @@ import {
  * this to be a package surface. `scroll top`/`scroll bottom` borrow `readScrollCapture` from
  * here so both loops share one definition of readable without loading another module.
  */
+
+type KeyboardRefusal = Readonly<{ reason: string; hint: string }>;
 
 /**
  * Scrolls until the selector matches a node that is on screen.
@@ -76,6 +84,7 @@ export async function runScrollUntilVisible<TResult>(params: {
   let previousFingerprint: string | undefined;
   let previousContainer: string | undefined;
   let observedMovement = false;
+  let keyboardRefusal: KeyboardRefusal | undefined;
   try {
     const { passes, result } = await runScrollPasses({
       signal: params.signal,
@@ -96,10 +105,19 @@ export async function runScrollUntilVisible<TResult>(params: {
         }
         const read = readScrollCapture(captured);
         if ('refused' in read) throw scrollUntilCaptureError(direction, selector, read.refused);
-        return read.nodes;
+        return { nodes: read.nodes, keyboard: captured.keyboard };
       },
-      decide: async (nodes) => {
-        if (await isSelectorVisible(nodes, selector, platform)) return { stop: true };
+      decide: async ({ nodes, keyboard }) => {
+        const visibility = await selectorVisibility(nodes, selector, platform, direction, keyboard);
+        if (visibility === 'visible') return { stop: true };
+        keyboardRefusal =
+          visibility === 'behind-keyboard'
+            ? {
+                reason: (await import('@agent-device/contracts/tap-keyboard-occlusion'))
+                  .TAP_KEYBOARD_OCCLUDES_TARGET_REASON,
+                hint: 'End editing to hide the keyboard, then retry scroll --until.',
+              }
+            : undefined;
         // Horizontal scrolling has no edge analyzer and uses only the pass budget.
         if (!edge) return { stop: false };
         const state = await readScrollEdgeState(nodes, edge, {
@@ -121,11 +139,20 @@ export async function runScrollUntilVisible<TResult>(params: {
         return { stop: false, fingerprint: state.fingerprint, target: state };
       },
       passLimit: params.passLimit ?? DEFAULT_SCROLL_UNTIL_PASSES,
-      passLimitError: (passes) => scrollUntilNotFoundError(direction, selector, passes),
+      passLimitError: (passes) =>
+        keyboardRefusal
+          ? scrollUntilPassLimitBehindKeyboardError(direction, selector, passes, keyboardRefusal)
+          : scrollUntilNotFoundError(direction, selector, passes),
       noProgressError: (passes) =>
-        observedMovement
-          ? scrollUntilEdgeError(direction, selector, passes)
-          : scrollUntilNoProgressError(direction, selector, passes),
+        keyboardRefusal
+          ? new AppError(
+              'COMMAND_FAILED',
+              `The keyboard covers ${selector} and scrolling did not reveal it.`,
+              { ...keyboardRefusal, selector, direction, passes },
+            )
+          : observedMovement
+            ? scrollUntilEdgeError(direction, selector, passes)
+            : scrollUntilNoProgressError(direction, selector, passes),
       scroll: async (target) => {
         gestures += 1;
         return await scroll(target);
@@ -170,12 +197,17 @@ export function formatScrollUntilMessage(
  * then reject — it carries the Android `visibleToUser` rule, non-positive rects, the hittable
  * fallback and anchor resolution too. SOME match, not the first: a list whose rows share a selector
  * can hold an off-screen twin above the fold.
+ *
+ * On iOS, a visible match can still sit behind the keyboard. `behind-keyboard` means every visible
+ * match does and a downward scroll can move it.
  */
-async function isSelectorVisible(
+async function selectorVisibility(
   nodes: SnapshotNode[],
   selector: string,
   platform: Platform | PublicPlatform,
-): Promise<boolean> {
+  direction: ScrollDirection,
+  keyboard: SnapshotResult['keyboard'],
+): Promise<'visible' | 'behind-keyboard' | 'not-visible'> {
   const outcome = await resolveSelectorPipeline(SELECTOR_PIPELINE_POLICIES.wait, nodes, selector, {
     platform,
   });
@@ -188,8 +220,64 @@ async function isSelectorVisible(
   // One index for every candidate from this capture, so the rows a shared selector matched do not
   // each rebuild the node map and viewport rects of the same tree (#1970).
   const visibility = createSnapshotVisibility(nodes);
-  return matched.some(
+  const visible = matched.filter(
     (node) => evaluateIsPredicate({ predicate: 'visible', node, visibility, platform }).pass,
+  );
+  if (visible.length === 0) return 'not-visible';
+  if (platform !== 'ios' || direction !== 'down') return 'visible';
+  if (keyboard?.kind !== 'visible' && keyboard?.kind !== 'derived') return 'visible';
+  const { resolveKeyboardTapOcclusion } =
+    await import('@agent-device/contracts/tap-keyboard-occlusion');
+  const covered = visible.every((node) => {
+    const rect = node.rect ?? resolveAnchorRect(node, visibility, platform);
+    if (!rect) return false;
+    const point = centerOfRect(rect);
+    return (
+      resolveKeyboardTapOcclusion({ nodes, node, viewport: null, keyboard, point }).kind ===
+      'occluded'
+    );
+  });
+  if (!covered) return 'visible';
+  return (await areInVerticalScrollers(nodes, visible, visibility)) ? 'behind-keyboard' : 'visible';
+}
+
+/**
+ * Whether a vertical scroll can move every one of these matches. Only hidden content above or below
+ * proves the axis: a container type alone also names horizontal pagers and carousels.
+ */
+async function areInVerticalScrollers(
+  nodes: SnapshotNode[],
+  matches: readonly SnapshotNode[],
+  visibility: SnapshotVisibility,
+): Promise<boolean> {
+  const { deriveMobileSnapshotHiddenContentHints } =
+    await import('@agent-device/capture-kit/mobile-snapshot-semantics');
+  const hints = deriveMobileSnapshotHiddenContentHints(nodes);
+  const scrollsVertically = (node: SnapshotNode): boolean => {
+    const hint = hints.get(node.index);
+    return Boolean(
+      node.hiddenContentAbove ||
+      node.hiddenContentBelow ||
+      hint?.hiddenContentAbove ||
+      hint?.hiddenContentBelow,
+    );
+  };
+  return matches.every(
+    (node) =>
+      findNearestScrollableAncestor(node, visibility.nodeByIndex, scrollsVertically) !== null,
+  );
+}
+
+/** The frame of the nearest ancestor that can stand in for a match without its own frame. */
+function resolveAnchorRect(
+  node: SnapshotNode,
+  visibility: SnapshotVisibility,
+  platform: Platform | PublicPlatform,
+): Rect | null {
+  return visibility.findAncestor(node, (ancestor) =>
+    isUsefulVisibilityAnchor(ancestor, platform) && isPositiveFiniteRect(ancestor.rect)
+      ? ancestor.rect
+      : null,
   );
 }
 
@@ -235,6 +323,25 @@ function scrollUntilNotFoundError(
       direction,
       passes,
       hint: `Allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}), or run snapshot -i to inspect the current screen.`,
+    },
+  );
+}
+
+function scrollUntilPassLimitBehindKeyboardError(
+  direction: ScrollDirection,
+  selector: string,
+  passes: number,
+  refusal: KeyboardRefusal,
+): AppError {
+  return new AppError(
+    'COMMAND_FAILED',
+    `scroll ${direction} spent its ${passes}-pass budget with ${selector} still behind the keyboard`,
+    {
+      ...refusal,
+      selector,
+      direction,
+      passes,
+      hint: `${refusal.hint} To keep scrolling instead, allow more gestures with --max-passes <n> (up to ${SCROLL_UNTIL_MAX_PASSES}).`,
     },
   );
 }

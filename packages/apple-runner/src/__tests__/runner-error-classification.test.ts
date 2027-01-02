@@ -10,8 +10,10 @@ import {
 import {
   RUNNER_ERROR_RULES,
   RUNNER_EXCHANGE_REASONS,
+  classifyRunnerStartupFailure,
   isRetryableRunnerError,
   isRunnerBusyError,
+  isRunnerPreSendRefusal,
   resolveRunnerFatalErrorReason,
   runnerMainThreadOccupancyReport,
   shouldRebuildCachedRunnerArtifact,
@@ -582,6 +584,24 @@ test('runner_endpoint_probe_exhausted is decided by the typed reason, not the me
   );
 });
 
+// An `accept` or `dismiss` that activated no button is a no-dispatch refusal; the two codes that
+// follow the one activation keep their wire spellings and disclose an unconfirmed window so no
+// caller reads a post-press timeout as a refusal that pressed nothing (#6131).
+test('an alert accept or dismiss discloses whether the button was activated', () => {
+  const unactivated = classifyRunnerReportedError('ALERT_NOT_ACTIVATED');
+  assert.equal(unactivated.code, 'ALERT_NOT_ACTIVATED');
+  assert.equal(unactivated.details.runnerErrorCode, 'ALERT_NOT_ACTIVATED');
+  assert.equal(unactivated.details.dispatched, 'no');
+  assert.equal(unactivated.details.reason, undefined);
+  for (const code of ['ALERT_DEADLINE_EXCEEDED', 'ALERT_CONFIRMATION_UNAVAILABLE'] as const) {
+    const activated = classifyRunnerReportedError(code);
+    assert.equal(activated.code, code);
+    assert.equal(activated.details.runnerErrorCode, code);
+    assert.equal(activated.details.dispatched, 'unknown');
+    assert.equal(activated.details.reason, 'alert-window-expired');
+  }
+});
+
 // The literals are what the Swift runner encodes, so they are the contract and not a constant
 // name: a rename on one side has to fail here rather than silently split the pair (#2728).
 test('a refused screen capture keeps the runner reason and stays off the wire code', () => {
@@ -713,4 +733,52 @@ test('forwarding recovery requires the typed gateway failure, never matching pro
     false,
   );
   assert.equal(isRetryableRunnerError(new AppError('COMMAND_FAILED', message)), false);
+});
+
+test('classifies runner listener EADDRINUSE on the marker line and restarts without wiping artifacts', () => {
+  const posix48 = classifyRunnerStartupFailure(
+    commandFailed('Runner did not accept connection (xcodebuild exited early)', {
+      port: 54277,
+      stderr:
+        'AGENT_DEVICE_RUNNER_LISTENER_FAILED=POSIXErrorCode(rawValue: 48): Address already in use',
+    }),
+  );
+  assert.equal(posix48.matched, true);
+  assert.equal(posix48.reason, 'runner_listener_port_in_use');
+  assert.equal(posix48.messageSuffix, 'runner listener port 54277 is already in use');
+  assert.match(posix48.hint, /already in use/i);
+  assert.doesNotMatch(posix48.hint, /fresh port|new port/i);
+
+  // Only POSIX error 48 on the marker line matches; text alone or split lines must not match.
+  const textOnly = classifyRunnerStartupFailure(
+    commandFailed('Runner did not accept connection (xcodebuild exited early)', {
+      stderr: 'AGENT_DEVICE_RUNNER_LISTENER_FAILED=Address already in use',
+    }),
+  );
+  assert.equal(textOnly.matched, false);
+
+  const splitLines = classifyRunnerStartupFailure(
+    commandFailed('Runner did not accept connection (xcodebuild exited early)', {
+      stderr:
+        'AGENT_DEVICE_RUNNER_LISTENER_FAILED=unknown\nother process: POSIXErrorCode(rawValue: 48)',
+    }),
+  );
+  assert.equal(splitLines.matched, false);
+
+  // Recovery verdicts: abort connect wait, never wipe derived data, and restart before send.
+  const earlyExitPortInUse = runnerConnectFailure(
+    'xcodebuild_exited_early',
+    'Runner did not accept connection (xcodebuild exited early): runner listener port 54277 is already in use',
+    {
+      reason: 'runner_listener_port_in_use',
+      dispatched: 'no',
+      port: 54277,
+    },
+  );
+  assert.equal(shouldRetryRunnerConnectError(earlyExitPortInUse), false);
+  assert.equal(isRetryableRunnerError(earlyExitPortInUse), false);
+  assert.equal(shouldRebuildCachedRunnerArtifact(earlyExitPortInUse), false);
+  assert.equal(shouldRestartRunnerBeforeCommandSend(earlyExitPortInUse, SNAPSHOT), true);
+  assert.equal(shouldRestartRunnerBeforeCommandSend(earlyExitPortInUse, TAP), true);
+  assert.equal(isRunnerPreSendRefusal(earlyExitPortInUse), true);
 });

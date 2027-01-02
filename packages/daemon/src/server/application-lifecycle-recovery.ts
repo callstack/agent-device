@@ -67,7 +67,7 @@ async function finalizeSessionApplicationLifecycle(params: SessionFinalization):
   }
   const runtime = await bind(session.device, finalizeApplicationCloseWithRuntimeHintClearUse);
   await runtime.operations.finalizeApplicationClose(input);
-  await runtime.operations.clearRuntimeHints(runtimeHints);
+  await runtime.operations.clearRuntimeHints({ ...runtimeHints, endingSession: true });
   params.onRuntimeHintsCleared?.();
 }
 

@@ -1,9 +1,13 @@
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import type { DaemonPlatformServices } from '../../../core/platform-services.ts';
+import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { claimOwnerVisible } from '../../session-routing.ts';
 import { resolveRequestTargetDeviceSelection } from '../../../core/request-device-resolution.ts';
-import { resolveOpenApplicationRuntimeUse } from '@agent-device/contracts/application-lifecycle-runtime-plan';
+import {
+  describeRefusedOperation,
+  resolveOpenApplicationRuntimeUse,
+} from '@agent-device/contracts/application-lifecycle-runtime-plan';
 import { OPEN_LAUNCH_ARGUMENTS_SUBJECT } from '@agent-device/contracts/application-lifecycle-runtime';
 import { expandSessionPath } from '@agent-device/host-kit/session-paths';
 import {
@@ -47,7 +51,12 @@ import type {
   BindDeviceRuntime,
   InspectDeviceRuntimeFacts,
 } from '../../../core/request-runtime-binding.ts';
-import { admitRuntimeUse } from '../../../core/runtime-admission.ts';
+import {
+  admitRuntimeUse,
+  unsupportedOperationResponse,
+  type UnavailableRuntimeResponse,
+} from '../../../core/runtime-admission.ts';
+import { refusedBeforeDispatch } from '../../../execution/request-dispatch-disclosure.ts';
 import {
   markSelectionBootOccurred,
   resolveExistingSessionDeviceSelection,
@@ -83,9 +92,15 @@ export type SessionOpenCommandInput = Readonly<{
   platformServices: DaemonPlatformServices;
   bindDevice?: BindDeviceRuntime;
   reconcileOrphanedDeviceClaim: DeviceClaimReconciler;
+  platformResourceCleanup?: PlatformResourceCleanup;
   /** This daemon's policy denies `device-shutdown`, so a failed open may not stop its own launch. */
   deviceShutdownDenied?: boolean;
 }>;
+
+const openUnavailableResponse: UnavailableRuntimeResponse = (unavailable, operation) => {
+  const { command, hint } = describeRefusedOperation('open', operation, unavailable.hint);
+  return unsupportedOperationResponse(command, { ...unavailable, hint });
+};
 
 async function admitOpenRuntime(
   params: SessionOpenCommandInput,
@@ -110,8 +125,10 @@ async function admitOpenRuntime(
     bindDevice: params.bindDevice,
     inspectFacts: params.inspectFacts,
     platformServices: params.platformServices,
+    unavailableResponse: openUnavailableResponse,
   });
-  if (admitted.type === 'response') return admitted;
+  if (admitted.type === 'response')
+    return { ...admitted, response: refusedBeforeDispatch(admitted.response) };
   const lifecycle: OpenApplicationRuntime = admitted.runtime;
   return { type: 'runtime' as const, lifecycle, runtimeHintPlan: hints.plan };
 }
@@ -398,6 +415,7 @@ async function handleOpenCommand(params: SessionOpenCommandInput): Promise<Sessi
             runtimeHintPlan,
             reconcileOrphanedDeviceClaim: params.reconcileOrphanedDeviceClaim,
             platformServices: params.platformServices,
+            platformResourceCleanup: params.platformResourceCleanup,
             selection,
             androidLaunchIdentity,
           }),

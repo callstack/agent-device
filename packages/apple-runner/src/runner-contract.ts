@@ -7,6 +7,7 @@ import {
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
+import type { ALERT_REFUSAL_REASONS } from '@agent-device/contracts/alert-contract';
 import crypto from 'node:crypto';
 import type {
   RunnerCommand,
@@ -255,12 +256,22 @@ export const RUNNER_ERROR_CODES = {
     dispatched: 'no',
     reason: RUNNER_ERROR_REASONS.alertButtonAmbiguous.reason,
   },
-  // An `accept` limited to the launch confirmation found another alert just before activation and
-  // tapped nothing.
+  // The current alert does not match the launch confirmation.
   ALERT_NOT_LAUNCH_CONFIRMATION: { dispatched: 'no' },
-  // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
-  // activates nothing.
+  // The read failed, timed out or found no actionable controls. The alert may still be present.
   ALERT_UNRESOLVED: { dispatched: 'no' },
+  // Before dispatch the deadline expired, the alert became unreadable or activation was unsupported.
+  ALERT_NOT_ACTIVATED: { dispatched: 'no' },
+  // After dispatch a timeout or unreadable alert leaves the outcome unknown.
+  // Both wire codes share the Android prompt confirmation reason (#6131).
+  ALERT_DEADLINE_EXCEEDED: {
+    dispatched: 'unknown',
+    reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
+  },
+  ALERT_CONFIRMATION_UNAVAILABLE: {
+    dispatched: 'unknown',
+    reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
+  },
   // A coordinate `fill` whose point identified no text input (#1721). The synthesized first-responder
   // replacement this route would otherwise take has no element, so its clear and its typed text reach
   // whichever field already holds focus. The refusal answers before the focus tap.
@@ -427,8 +438,6 @@ export const RUNNER_PASS_THROUGH_CODES = [
   'TEXT_INPUT_CLEAR_NOT_OBSERVED',
   'TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED',
   'XCTEST_RECORDED_FAILURE', // the failure was recorded by XCTest itself
-  'ALERT_DEADLINE_EXCEEDED',
-  'ALERT_CONFIRMATION_UNAVAILABLE',
   'IOS_TREE_CAPTURE_TIMEOUT',
   'IOS_AX_SNAPSHOT_FAILED',
   'IOS_RAW_SNAPSHOT_TOO_LARGE',
@@ -513,6 +522,7 @@ export type RunnerResponsePayload = {
     alertButtons?: unknown;
     barTitleBefore?: unknown;
     barTitleAfter?: unknown;
+    actual?: unknown;
   };
   data?: unknown;
 };
@@ -573,8 +583,7 @@ export function readAlertChoiceRefusal(
   ) {
     return {};
   }
-  const title = error?.alertTitle;
-  const buttons = error?.alertButtons;
+  const { alertTitle: title, alertButtons: buttons } = error ?? {};
   return {
     ...(typeof title === 'string' ? { alertTitle: title } : {}),
     ...(Array.isArray(buttons)
@@ -594,10 +603,20 @@ function readBackBarTitles(
   scrubText: (text: string) => string,
 ): Readonly<{ barTitleBefore?: string; barTitleAfter?: string }> {
   if (runnerErrorCode !== ('BACK_SWIPE_UNVERIFIED' satisfies RunnerTableErrorCode)) return {};
-  const before = error?.barTitleBefore;
-  const after = error?.barTitleAfter;
+  const { barTitleBefore: before, barTitleAfter: after } = error ?? {};
   if (typeof before !== 'string' || typeof after !== 'string') return {};
   return { barTitleBefore: scrubText(before), barTitleAfter: scrubText(after) };
+}
+
+/** The field's value on an iOS `TEXT_ENTRY_MISMATCH`, absent when unreadable or ambiguous. */
+export function readTextEntryMismatchActual(
+  runnerErrorCode: string | undefined,
+  error: RunnerResponsePayload['error'],
+  scrubText: (text: string) => string,
+): Readonly<{ actual?: string }> {
+  return runnerErrorCode === 'TEXT_ENTRY_MISMATCH' && typeof error?.actual === 'string'
+    ? { actual: scrubText(error.actual) }
+    : {};
 }
 
 /** The refusal hint once dismiss controls are known; the runner's own hint otherwise. */
@@ -620,16 +639,12 @@ export function decodeRunnerResponseBody(
   } catch {
     parsed = undefined;
   }
-  if (!isRunnerEnvelopeObject(parsed)) {
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     throw new AppError('COMMAND_FAILED', 'Invalid runner response', {
       text: scrubText?.(text) ?? text,
     });
   }
-  return parsed;
-}
-
-function isRunnerEnvelopeObject(parsed: unknown): parsed is RunnerResponsePayload {
-  return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+  return parsed as RunnerResponsePayload;
 }
 
 /** The runner's `ok` is a Swift `Bool`, so only the literal `true` is an answer. */
@@ -663,11 +678,8 @@ export function buildRunnerResponseError(
     ...(dismissControls.length > 0 ? { dismissControls } : {}),
     ...readAlertChoiceRefusal(runnerErrorCode, payload.error),
     ...readBackBarTitles(runnerErrorCode, payload.error, text),
-    xcodebuild: {
-      exitCode: 1,
-      stdout: '',
-      stderr: '',
-    },
+    ...readTextEntryMismatchActual(runnerErrorCode, payload.error, text),
+    xcodebuild: { exitCode: 1, stdout: '', stderr: '' },
     hint: backDismissHint(dismissControls) ?? hint,
     logPath,
   });
@@ -982,15 +994,4 @@ function readSequenceResults(value: unknown): RunnerSequenceStepResult[] {
         typeof record.gestureEndUptimeMs === 'number' ? record.gestureEndUptimeMs : undefined,
     };
   });
-}
-
-/**
- * True when the runner answered that it cannot run Apple's accessibility audit
- * (`NATIVE_AUDIT_UNAVAILABLE`): its OS is older than iOS 17, or it is not an iOS runner.
- */
-export function isRunnerNativeAuditUnavailableError(error: unknown): boolean {
-  return (
-    error instanceof AppError &&
-    error.details?.runnerErrorCode === ('NATIVE_AUDIT_UNAVAILABLE' satisfies RunnerTableErrorCode)
-  );
 }

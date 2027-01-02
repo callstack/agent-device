@@ -8,7 +8,12 @@ import type { ResponseLevel } from '@agent-device/kernel/contracts';
 import { BOUNDED_COMPOSITE_REASONS, type DaemonError } from '@agent-device/kernel/errors';
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import { collectReplaySelectorCandidates } from '@agent-device/replay-port/session-replay-heal';
-import { buildSelectorCandidates, resolveReplaySuggestionCandidate } from '@agent-device/selectors';
+import {
+  buildSelectorCandidates,
+  checkIsArgs,
+  resolveReplaySuggestionCandidate,
+  type ReplayRecordedTargetPolicy,
+} from '@agent-device/selectors';
 import { collectSettleChromeRefs } from '@agent-device/capture-kit/snapshot-chrome';
 import { buildAndPersistReplayDivergenceResume } from '@agent-device/replay-port/session-replay-resume';
 import {
@@ -221,8 +226,8 @@ export function toReplayRepairHintCapture(
  *
  * A diagnostic capture uses a clean policy: it drops the failed action's
  * `snapshotRaw`/`snapshotScope`/`snapshotDepth` to show the full screen.
- * Pre-dispatch verification of a recorded `is` instead uses that step's
- * capture options to match the actual assertion; a failure then gets a
+ * Pre-dispatch verification of a recorded `get` or `is` uses that step's
+ * capture options to match dispatch; a failure then gets a
  * separate full diagnostic capture. Both use the interactive-only policy
  * (`divergenceCaptureInteractiveOnly`: full for non-rect `get`/`is`/`wait`
  * reads, interactive otherwise). The chrome filter
@@ -263,7 +268,7 @@ export async function captureDivergenceObservation(params: {
   logPath: string;
   action: ReplayReportAction;
   retryLaunchRace?: boolean;
-  /** Only pre-dispatch verification can use the assertion's projection. */
+  /** Only pre-dispatch verification can use the step's projection. */
   verificationFlags?: Pick<CommandFlags, 'snapshotRaw' | 'snapshotScope' | 'snapshotDepth'>;
   signal?: AbortSignal;
 }): Promise<DivergenceObservation> {
@@ -272,7 +277,7 @@ export async function captureDivergenceObservation(params: {
   // Web test IDs travel with bounds, even for a read that needs the full tree.
   const includeRects =
     session.device.platform === 'web' &&
-    (resolveSuggestionMatchingConfig(action).requiresRect ||
+    (resolveSuggestionMatchingConfig(action).requireRect ||
       action.targetEvidence?.id !== undefined ||
       action.targetEvidence?.rect !== undefined);
   const request = {
@@ -380,11 +385,11 @@ function divergenceCaptureFlags(action: ReplayReportAction): CommandFlags {
 /**
  * Interactive-only capture, except for non-rect selector reads
  * (`get`/`is`/`wait`) whose suggestion targets include static text — the
- * same `snapshotInteractiveOnly: requiresRect` rule heal always used.
+ * same `snapshotInteractiveOnly: requireRect` rule heal always used.
  */
 function divergenceCaptureInteractiveOnly(action: ReplayReportAction): boolean {
   if (!isSuggestionEligibleCommand(action.command)) return true;
-  return resolveSuggestionMatchingConfig(action).requiresRect;
+  return resolveSuggestionMatchingConfig(action).requireRect;
 }
 
 export function buildDivergenceScreen(
@@ -554,19 +559,21 @@ function isSuggestionEligibleCommand(command: string): boolean {
   return isTouchTargetCommand(command) || ['fill', 'get', 'is', 'wait'].includes(command);
 }
 
-export type SuggestionMatchingConfig = { requiresRect: boolean; allowDisambiguation: boolean };
+export type SuggestionMatchingConfig = Omit<ReplayRecordedTargetPolicy, 'platform'>;
 
 export function resolveSuggestionMatchingConfig(
   action: ReplayReportAction,
 ): SuggestionMatchingConfig {
-  const isTouch = isTouchTargetCommand(action.command);
-  return {
-    requiresRect: isTouch || action.command === 'fill',
-    allowDisambiguation:
-      isTouch ||
-      action.command === 'fill' ||
-      (action.command === 'get' && action.positionals[0] === 'text'),
-  };
+  if (isTouchTargetCommand(action.command) || action.command === 'fill') {
+    return { requireRect: true, ambiguity: 'disambiguate' };
+  }
+  return { requireRect: false, ambiguity: readsText(action) ? 'same-text' : 'fail-closed' };
+}
+
+function readsText({ command, positionals }: ReplayReportAction): boolean {
+  if (command === 'get') return positionals[0] === 'text';
+  const checked = command === 'is' && checkIsArgs(positionals);
+  return checked && checked.ok && checked.predicate === 'text';
 }
 
 type RankedSuggestion = {
@@ -628,8 +635,7 @@ function resolveSuggestionCandidate(params: {
   const { candidate, nodes, session, action, matching, sanitize } = params;
   const match = resolveReplaySuggestionCandidate(candidate, nodes, {
     platform: session.device.platform,
-    requireRect: matching.requiresRect,
-    allowDisambiguation: matching.allowDisambiguation,
+    ...matching,
   });
   if (!match) return undefined;
   return {

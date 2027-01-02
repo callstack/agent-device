@@ -1,12 +1,11 @@
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import {
-  FIND_NO_MATCH_HINT,
-  FIND_NO_MATCH_MESSAGE,
   narrowFindMatches,
   type FindAction,
   type FindLocator,
   type SelectorResolutionPolicy,
 } from '@agent-device/selectors';
+import { findNoMatchRefusal } from '@agent-device/selectors/interaction-error';
 import { findOneNodeCandidates } from '@agent-device/selectors/selector-pipeline';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
@@ -16,7 +15,8 @@ import { buildAmbiguousMatchError } from '../../selector-match-errors.ts';
 import { errorResponse } from '@agent-device/kernel/contracts';
 
 // A bare `find <text>` is this action, so an agent that meant a lookup learns the read form here.
-const FIND_CLICK_NO_MATCH_HINT = `${FIND_NO_MATCH_HINT} This find clicks its match; to look an element up without acting on it, use find text "..." exists.`;
+const FIND_CLICK_ADVICE =
+  'This find clicks its match; to look an element up without acting on it, use find text "..." exists.';
 
 export type FindMatchResult =
   | { ok: true; node: SnapshotState['nodes'][number] }
@@ -67,14 +67,13 @@ export function resolveFindMatch(params: {
 
   const node = matches[0] ?? null;
   if (!node) {
+    const { message, details } = findNoMatchRefusal();
+    const hint = action === 'click' ? `${details.hint} ${FIND_CLICK_ADVICE}` : details.hint;
     return {
       ok: false,
       // Nothing was dispatched: a bare `find` defaults to click, which would otherwise read as a
       // mutation that may have reached the device.
-      response: errorResponse('COMMAND_FAILED', FIND_NO_MATCH_MESSAGE, {
-        dispatched: 'no',
-        hint: action === 'click' ? FIND_CLICK_NO_MATCH_HINT : FIND_NO_MATCH_HINT,
-      }),
+      response: errorResponse('COMMAND_FAILED', message, { ...details, dispatched: 'no', hint }),
     };
   }
   return { ok: true, node };

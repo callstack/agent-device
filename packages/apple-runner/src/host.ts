@@ -119,6 +119,7 @@ export type AppleRunnerHost = Pick<
   Pick<
     typeof HostRequest,
     | 'emitRequestProgress'
+    | 'getRequestDeadlineMs'
     | 'getRequestReadOnlyDeadlineMs'
     | 'getRequestSignal'
     | 'isRequestCanceled'
@@ -150,6 +151,11 @@ export type AppleRunnerHost = Pick<
     resolveIosPhysicalDeviceControl: (device: DeviceInfo) => IosPhysicalDeviceRunnerControl;
     /** Daemon-owned lease owner state directory. */
     leaseOwnerStateDir: () => string | undefined;
+    /**
+     * Throws when this daemon may not build, adopt or start a runner for `device` on this host. A
+     * runner that a provider's launcher starts never asks.
+     */
+    assertLocalRunnerPermitted: (device: DeviceInfo) => Promise<void>;
     /**
      * One registry the current runtime owns (sessions, locks, ledgers), created on first use.
      * Fronts host-kit's one runtime slot store, so the runner declares keys and never a store.
@@ -229,6 +235,7 @@ export const withProcessLock = delegate('withProcessLock');
 export const publishFileSync = delegate('publishFileSync');
 export const extractRunnerReleaseArchive = delegate('extractRunnerReleaseArchive');
 export const emitRequestProgress = delegate('emitRequestProgress');
+export const getRequestDeadlineMs = delegate('getRequestDeadlineMs');
 export const getRequestReadOnlyDeadlineMs = delegate('getRequestReadOnlyDeadlineMs');
 export const getRequestSignal = delegate('getRequestSignal');
 export const isRequestCanceled = delegate('isRequestCanceled');
@@ -246,6 +253,7 @@ export const buildSimctlArgsForDevice = delegate('buildSimctlArgsForDevice');
 export const simulatorAddressFor = delegate('simulatorAddressFor');
 export const wasSimulatorRecentlyObservedBooted = delegate('wasSimulatorRecentlyObservedBooted');
 export const resolveIosPhysicalDeviceControl = delegate('resolveIosPhysicalDeviceControl');
+export const assertLocalRunnerPermitted = delegate('assertLocalRunnerPermitted');
 export const leaseOwnerStateDir = delegate('leaseOwnerStateDir');
 export const hasDeviceClaimAuthority = delegate('hasDeviceClaimAuthority');
 

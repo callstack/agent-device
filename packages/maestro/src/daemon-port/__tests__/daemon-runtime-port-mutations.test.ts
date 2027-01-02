@@ -54,6 +54,7 @@ test.each([
       command,
       generation: 0,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
     await port.execute({
@@ -69,6 +70,7 @@ test.each([
       },
       generation: 1,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 
@@ -125,6 +127,7 @@ test('preserves mutation ordering after a failed dispatch is continued', async (
       },
       generation,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 
@@ -179,6 +182,7 @@ test('defers a pending mutation boundary across non-mutating runtime commands', 
       },
       generation,
       env: {},
+      targetTimeoutMs: 17_000,
       invalidateObservation() {},
     });
 
@@ -187,6 +191,7 @@ test('defers a pending mutation boundary across non-mutating runtime commands', 
     command: { kind: 'takeScreenshot', source: { line: 3 }, path: 'state.png' },
     generation: 1,
     env: {},
+    targetTimeoutMs: 17_000,
     invalidateObservation() {},
   });
   expect(requests.map(({ command }) => command)).toEqual(['gesture', 'screenshot']);

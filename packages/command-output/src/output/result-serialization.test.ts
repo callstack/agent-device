@@ -205,18 +205,21 @@ test('serializeOpenResult carries an unanswered launch confirmation with its rea
   assert.equal(data.launchConfirmationReason, 'alert-unrecognized');
 });
 
-test('serializeOpenResult carries a probe-failure step without any confirmation outcome', () => {
-  const data = serializeOpenResult({
-    session: 'qa',
-    appBundleId: 'com.example.app',
-    launchConfirmationProbeFailure: 'runner',
-    identifiers: { session: 'qa', appId: 'com.example.app', appBundleId: 'com.example.app' },
-  });
+test.each(['runner', 'unsupported'] as const)(
+  'serializeOpenResult carries a %s probe failure without a confirmation outcome',
+  (step) => {
+    const data = serializeOpenResult({
+      session: 'qa',
+      appBundleId: 'com.example.app',
+      launchConfirmationProbeFailure: step,
+      identifiers: { session: 'qa', appId: 'com.example.app', appBundleId: 'com.example.app' },
+    });
 
-  assert.equal(data.launchConfirmationProbeFailure, 'runner');
-  assert.equal('launchConfirmation' in data, false);
-  assert.equal('launchConfirmationReason' in data, false);
-});
+    assert.equal(data.launchConfirmationProbeFailure, step);
+    assert.equal('launchConfirmation' in data, false);
+    assert.equal('launchConfirmationReason' in data, false);
+  },
+);
 
 test('serializeInstallFromSourceResult uses install-family package naming', () => {
   const data = serializeInstallFromSourceResult({
@@ -251,4 +254,26 @@ test('serializeCloseResult preserves warnings and omits an empty warning channel
     message: 'Closed: qa',
   });
   assert.deepEqual(serializeCloseResult(result), { session: 'qa', message: 'Closed: qa' });
+});
+
+test('serializeCloseResult prints the daemon artifact id a remote client downloads by', () => {
+  const network = { provider: 'limrun', kind: 'network', availability: 'ready' } as const;
+  const { message } = serializeCloseResult({
+    session: 'qa',
+    identifiers: { session: 'qa' },
+    provider: {
+      cloudArtifacts: {
+        provider: 'limrun',
+        status: 'ready',
+        cloudArtifacts: [
+          { ...network, name: 'HAR', url: '/state/network-har/a.har', artifactId: 'artifact-1' },
+          { ...network, name: 'Video', url: 'https://provider.example/video' },
+        ],
+      },
+    },
+  });
+  assert.equal(
+    message,
+    'Closed: qa\nHAR: /state/network-har/a.har id=artifact-1\nVideo: https://provider.example/video',
+  );
 });

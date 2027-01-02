@@ -582,7 +582,7 @@ test('push reports the runtime-owned unavailable readiness and push facts', asyn
     intent: { kind: 'ordinary' },
     scope: scope(),
   });
-  for (const operation of ['ensureReady', 'sendPushNotification'] as const) {
+  for (const operation of ['ensureReady', 'sendPushNotification', 'addMedia'] as const) {
     expect(binding.facts.operations[operation]).toEqual({
       available: false,
       reason: 'unsupported-platform-leaf',

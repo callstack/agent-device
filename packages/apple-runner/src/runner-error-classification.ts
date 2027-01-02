@@ -6,7 +6,6 @@ import {
   type DispatchDisclosure,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
-import { isCommandTimeoutError } from './host.ts';
 import type {
   IosDeveloperDiskImageState,
   IosDeveloperModeState,
@@ -43,9 +42,7 @@ export type RunnerConnectFailureReason =
   | 'runner_session_draining'
   | 'runner_session_stopped';
 
-export function runnerConnectFailureDetails(reason: RunnerConnectFailureReason): {
-  runnerConnectFailureReason: RunnerConnectFailureReason;
-} {
+export function runnerConnectFailureDetails(reason: RunnerConnectFailureReason) {
   return { runnerConnectFailureReason: reason };
 }
 
@@ -65,16 +62,14 @@ type RunnerErrorMatch = {
   foreignMessageIncludesAll?: readonly string[];
   /** Every entry must appear in lowercased runnerToolText (message plus tool stdout/stderr). */
   toolTextIncludesAll?: readonly string[];
+  /** No entry may appear in lowercased runnerToolText. */
+  toolTextExcludesAny?: readonly string[];
   /** Every entry must appear in the SAME line of lowercased runnerToolText (#2688 review). */
   toolTextLineIncludesAll?: readonly string[];
   /** Required details evidence beyond code/message. */
   details?: RunnerErrorDetailsMatch;
 };
 
-const hasRunnerReplyLostReason: RunnerErrorDetailsMatch = (details) =>
-  details.reason === RUNNER_EXCHANGE_REASONS.replyLost.reason;
-const hasRunnerTokenUnsupportedReason: RunnerErrorDetailsMatch = (details) =>
-  details.reason === RUNNER_ERROR_REASONS.tokenUnsupported.reason;
 /**
  * The runner refused the command before running it while abandoned main-thread work drains (#1105).
  * The runner code owns the verdict — never `details.reason`, which a host path can publish for its
@@ -94,10 +89,14 @@ const hasSimulatorSetPath: RunnerErrorDetailsMatch = (details) =>
   typeof details.simulatorSetPath === 'string';
 const hasUsbmuxDeviceUnattached: RunnerErrorDetailsMatch = (details) =>
   details.usbmuxDeviceAttached === false;
-const hasRunnerConnectFailureReason =
-  (reason: RunnerConnectFailureReason): RunnerErrorDetailsMatch =>
-  (details) =>
-    details.runnerConnectFailureReason === reason;
+const hasReason =
+  (r: string): RunnerErrorDetailsMatch =>
+  (d) =>
+    d.reason === r;
+const hasConnectReason =
+  (...r: RunnerConnectFailureReason[]): RunnerErrorDetailsMatch =>
+  (d) =>
+    r.includes(d.runnerConnectFailureReason as RunnerConnectFailureReason);
 /**
  * The terminal verdict of a runner launch whose cause the launch output itself names — the simulator
  * service this macOS refused to load, or a scoped-set destination this Xcode cannot resolve. It keys on
@@ -185,6 +184,10 @@ export const RUNNER_STARTUP_FAILURE_REASONS = {
   deviceDeveloperModeDisabled: { reason: 'device_developer_mode_disabled' },
   // The physical device reports no developer disk image, and the runner build named no other cause.
   deviceDeveloperDiskImageUnavailable: { reason: 'device_developer_disk_image_unavailable' },
+  // The runner's listener failed to bind its assigned port because that port was already in use.
+  listenerPortInUse: { reason: 'runner_listener_port_in_use' },
+  // Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session.
+  automationModeStalled: { reason: 'runner_automation_mode_stalled' },
   /** An unclassified build is not evidence of a signing problem, so the hint names none. */
   // The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps.
   buildFailedUnclassified: { reason: 'build_failed_unclassified' },
@@ -241,12 +244,26 @@ type RunnerErrorRule = {
 };
 
 /**
- * The advice the provisioning-profile rows share (#2688). Named once so the three rows that require a
- * different complaint cannot drift into three different fixes for one lever.
+ * Advice shared across multiple rule rows so rows pointing at the same user action cannot drift
+ * (#2688): the three provisioning-profile complaints, and the two physical UI Automation stall
+ * checks (launch-log automation-mode timeout and `testmanagerd.log` control-session stall).
  */
-const PROFILE_UNUSABLE: RunnerErrorRule['buildFailure'] = {
-  reason: RUNNER_STARTUP_FAILURE_REASONS.signingProvisioningProfileMissing.reason,
-  hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
+const SHARED_STARTUP_FAILURES = {
+  profileUnusable: {
+    reason: RUNNER_STARTUP_FAILURE_REASONS.signingProvisioningProfileMissing.reason,
+    hint: 'Install/select a valid iOS provisioning profile, or set AGENT_DEVICE_IOS_PROVISIONING_PROFILE.',
+  },
+  automationModeStalled: {
+    reason: RUNNER_STARTUP_FAILURE_REASONS.automationModeStalled.reason,
+    hint: 'Check the phone for a UI Automation prompt and retry. Reboot the phone if it happens again.',
+    messageSuffix: () => 'physical iOS device stalled while starting UI automation',
+  },
+} satisfies Record<string, NonNullable<RunnerErrorRule['buildFailure']>>;
+
+const NO_RETRY: RunnerErrorVerdicts = {
+  retryable: false,
+  connectRetry: false,
+  artifactSuspect: false,
 };
 
 /**
@@ -263,7 +280,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   {
     // A mutation that may have run: no axis may resend or restart it, whatever text it carries.
     reason: RUNNER_EXCHANGE_REASONS.replyLost.reason,
-    match: { code: 'COMMAND_FAILED', details: hasRunnerReplyLostReason },
+    match: { code: 'COMMAND_FAILED', details: hasReason(RUNNER_EXCHANGE_REASONS.replyLost.reason) },
     verdicts: {
       retryable: false,
       drainResend: false,
@@ -276,15 +293,16 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // The runner answered without requiring the listener token, so it predates the token and
     // listens to anyone: stop it, and never resend, restart into, or replay on it.
     reason: RUNNER_ERROR_REASONS.tokenUnsupported.reason,
-    match: { code: 'COMMAND_FAILED', details: hasRunnerTokenUnsupportedReason },
+    match: {
+      code: 'COMMAND_FAILED',
+      details: hasReason(RUNNER_ERROR_REASONS.tokenUnsupported.reason),
+    },
     verdicts: {
-      retryable: false,
+      ...NO_RETRY,
       drainResend: false,
-      connectRetry: false,
       sessionFatalReason: RUNNER_ERROR_REASONS.tokenUnsupported.reason,
       restartBeforeSend: false,
       restartAfterReadinessPreflight: false,
-      artifactSuspect: false,
     },
   },
   {
@@ -299,14 +317,22 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     verdicts: { retryable: true, connectRetry: true, drainResend: true },
   },
   {
+    // Waiting on the dead launch or wiping derived data cannot clear EADDRINUSE; restarting
+    // retries startup before any command was sent. Placed before `xcodebuild_exited_early` so this
+    // verdict wins `restartBeforeSend`.
+    reason: RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason,
+    match: {
+      code: 'COMMAND_FAILED',
+      details: hasReason(RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason),
+    },
+    verdicts: { ...NO_RETRY, restartBeforeSend: true },
+  },
+  {
     // Says `artifactSuspect: false` on purpose: a boot that cannot compile is not cured by wiping
     // derived data.
     reason: 'xcodebuild_exited_early',
-    match: {
-      code: 'COMMAND_FAILED',
-      details: hasRunnerConnectFailureReason('xcodebuild_exited_early'),
-    },
-    verdicts: { retryable: false, connectRetry: false, artifactSuspect: false },
+    match: { code: 'COMMAND_FAILED', details: hasConnectReason('xcodebuild_exited_early') },
+    verdicts: NO_RETRY,
   },
   {
     // A runner session whose state transitioned to draining or stopped cannot accept commands
@@ -314,16 +340,9 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'runner_session_terminal',
     match: {
       code: 'COMMAND_FAILED',
-      details: (d) =>
-        hasRunnerConnectFailureReason('runner_session_draining')(d) ||
-        hasRunnerConnectFailureReason('runner_session_stopped')(d),
+      details: hasConnectReason('runner_session_draining', 'runner_session_stopped'),
     },
-    verdicts: {
-      retryable: false,
-      connectRetry: false,
-      artifactSuspect: false,
-      restartBeforeSend: false,
-    },
+    verdicts: { ...NO_RETRY, restartBeforeSend: false },
   },
   {
     // The terminal reading of every cause a launch log can name: a simulator service this macOS refuses
@@ -334,13 +353,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // wearing Xcode's own wording cannot mark a failure terminal on its own.
     reason: 'runner_launch_log_cause',
     match: { code: 'COMMAND_FAILED', details: hasLaunchLogCauseFailure },
-    verdicts: {
-      retryable: false,
-      connectRetry: false,
-      restartBeforeSend: false,
-      restartAfterReadinessPreflight: false,
-      artifactSuspect: false,
-    },
+    verdicts: { ...NO_RETRY, restartBeforeSend: false, restartAfterReadinessPreflight: false },
   },
   {
     // A device still mid-attachment is not a runner we can talk to yet, and waiting on
@@ -354,7 +367,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: RUNNER_EXCHANGE_REASONS.forwardingUnavailable.reason,
     match: {
       code: 'COMMAND_FAILED',
-      details: (details) => details.reason === RUNNER_EXCHANGE_REASONS.forwardingUnavailable.reason,
+      details: hasReason(RUNNER_EXCHANGE_REASONS.forwardingUnavailable.reason),
     },
     verdicts: {
       retryable: true,
@@ -377,10 +390,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   },
   {
     reason: 'runner_connect_refused',
-    match: {
-      code: 'COMMAND_FAILED',
-      details: hasRunnerConnectFailureReason('runner_connect_refused'),
-    },
+    match: { code: 'COMMAND_FAILED', details: hasConnectReason('runner_connect_refused') },
     verdicts: {
       retryable: true,
       connectRetry: true,
@@ -392,10 +402,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     // Every endpoint answered and none of them had a runner: with a restored artifact
     // in hand, that artifact is the common cause.
     reason: 'runner_endpoint_probe_exhausted',
-    match: {
-      code: 'COMMAND_FAILED',
-      details: hasRunnerConnectFailureReason('runner_endpoint_probe_exhausted'),
-    },
+    match: { code: 'COMMAND_FAILED', details: hasConnectReason('runner_endpoint_probe_exhausted') },
     verdicts: { artifactSuspect: true },
   },
   {
@@ -453,6 +460,49 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
   // builder — it classifies a runner that DID build and then exited early, whose reason axis is the
   // `BootFailureReason` `classifyBootFailure` already returns, and a build that never produced a
   // binary has no boot to classify.
+  {
+    // RunnerTests.swift logs `AGENT_DEVICE_RUNNER_LISTENER_FAILED=<NWError>` on bind failure;
+    // POSIXErrorCode(rawValue: 48) is Darwin EADDRINUSE.
+    reason: 'runner_listener_port_in_use_posix_48',
+    match: {
+      toolTextLineIncludesAll: [
+        'agent_device_runner_listener_failed=',
+        'posixerrorcode(rawvalue: 48)',
+      ],
+    },
+    verdicts: {},
+    buildFailure: {
+      reason: RUNNER_STARTUP_FAILURE_REASONS.listenerPortInUse.reason,
+      hint: 'The runner listener could not bind its assigned port because the address was already in use. Retry runner startup, or close any lingering runner session holding the port.',
+      messageSuffix: (details) =>
+        typeof details.port === 'number'
+          ? `runner listener port ${details.port} is already in use`
+          : undefined,
+    },
+  },
+  {
+    // XCTest waits up to 60 s for UI Automation approval on a physical iPhone/iPad, then logs this
+    // sentence and exits before the 75 s connect deadline (#6062). Retries stay enabled.
+    reason: 'automation_mode_enable_timeout',
+    match: {
+      toolTextIncludesAll: ['timed out while enabling automation mode'],
+      details: (details) => details.isPhysicalHandheldAppleDevice === true,
+    },
+    verdicts: {},
+    buildFailure: SHARED_STARTUP_FAILURES.automationModeStalled,
+  },
+  {
+    // Physical iOS testmanagerd accepted the CoreDevice connection and received control-session
+    // initiation without replying before the connect deadline. Retries stay enabled because
+    // testmanagerd can recover on its own without a reboot.
+    reason: 'testmanagerd_control_session_stalled',
+    match: {
+      toolTextIncludesAll: ['successfully connected to testmanagerd', 'initiating control session'],
+      toolTextExcludesAny: ['got reply to control session'],
+    },
+    verdicts: {},
+    buildFailure: SHARED_STARTUP_FAILURES.automationModeStalled,
+  },
   {
     // A scoped set's simulator is reachable to xcodebuild only through `-DVTSimulatorSetLocation`, a
     // private Xcode user default; an Xcode that stops reading it finds no simulator with that id.
@@ -539,7 +589,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_no_profiles_for_bundle_id',
     match: { toolTextIncludesAll: ['no profiles for'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   // A profile named in the tool's output is only evidence when the output also says what is wrong with
   // that profile, in the same line (#2688 review). One bare `provisioning profile` substring was the
@@ -555,7 +605,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_xcode_error',
     match: { toolTextLineIncludesAll: ['provisioning profile', 'ideprovisioningerrordomain'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // "Provisioning profile \"X\" doesn't include application identifier ..." — the profile that is
@@ -563,7 +613,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_does_not_cover',
     match: { toolTextLineIncludesAll: ['provisioning profile', "doesn't include"] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // "Provisioning profile \"X\" has expired" — installing it again is not the fix; replacing it is,
@@ -572,7 +622,7 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
     reason: 'signing_provisioning_profile_expired',
     match: { toolTextLineIncludesAll: ['provisioning profile', 'has expired'] },
     verdicts: {},
-    buildFailure: PROFILE_UNUSABLE,
+    buildFailure: SHARED_STARTUP_FAILURES.profileUnusable,
   },
   {
     // Signing is involved but nothing above names how: the reason says signing and the hint stays
@@ -598,21 +648,21 @@ export const RUNNER_ERROR_RULES: readonly RunnerErrorRule[] = [
 
 function matchesRunnerErrorRule(error: AppError, match: RunnerErrorMatch): boolean {
   if (match.code !== undefined && error.code !== match.code) return false;
-  if (!matchesRunnerErrorDetails(error, match.details)) return false;
-  if (!matchesRunnerToolText(error, match.toolTextIncludesAll)) return false;
-  if (!matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)) return false;
-  return matchesRunnerErrorMessage(error, match.foreignMessageIncludesAll);
-}
-
-function matchesRunnerErrorDetails(error: AppError, details: RunnerErrorMatch['details']): boolean {
-  if (details === undefined) return true;
-  return details(error.details ?? {});
-}
-
-function matchesRunnerErrorMessage(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
+  if (match.details !== undefined && !match.details(error.details ?? {})) return false;
+  if (match.toolTextIncludesAll || match.toolTextExcludesAny) {
+    const text = runnerToolText(error);
+    if (match.toolTextIncludesAll?.some((part) => !text.includes(part))) return false;
+    if (match.toolTextExcludesAny?.some((part) => text.includes(part))) return false;
+  }
+  if (
+    match.toolTextLineIncludesAll &&
+    !matchesRunnerToolTextLine(error, match.toolTextLineIncludesAll)
+  ) {
+    return false;
+  }
+  if (!match.foreignMessageIncludesAll) return true;
   const message = `${error.message ?? ''}`.toLowerCase();
-  return parts.every((part) => message.includes(part));
+  return match.foreignMessageIncludesAll.every((part) => message.includes(part));
 }
 
 /**
@@ -629,19 +679,12 @@ function runnerToolText(error: AppError): string {
     .toLowerCase();
 }
 
-function matchesRunnerToolText(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
-  const text = runnerToolText(error);
-  return parts.every((part) => text.includes(part));
-}
-
 /**
  * The same haystack read one line at a time, so a row can require its phrases to be in one sentence
  * rather than merely in one file (#2688 review). A captured build log is thousands of lines long, and
  * two unrelated lines can hold any pair of words.
  */
-function matchesRunnerToolTextLine(error: AppError, parts: readonly string[] | undefined): boolean {
-  if (!parts) return true;
+function matchesRunnerToolTextLine(error: AppError, parts: readonly string[]): boolean {
   return runnerToolText(error)
     .split('\n')
     .some((line) => parts.every((part) => line.includes(part)));
@@ -660,8 +703,7 @@ function runnerErrorVerdict<Axis extends keyof RunnerErrorVerdicts>(
 }
 
 export function isRetryableRunnerError(err: unknown): boolean {
-  if (!(err instanceof AppError)) return false;
-  if (err.code !== 'COMMAND_FAILED') return false;
+  if (!(err instanceof AppError) || err.code !== 'COMMAND_FAILED') return false;
   return runnerErrorVerdict(err, 'retryable') ?? false;
 }
 
@@ -797,12 +839,8 @@ export function shouldRestartRunnerBeforeCommandSend(
   error: unknown,
   command: RunnerCommand,
 ): boolean {
-  if (!isRunnerConnectRefusal(error)) return false;
+  if (!(runnerErrorVerdict(error, 'restartBeforeSend') ?? false)) return false;
   return resolveFirstAttemptDispatch(error) === 'no' || isReadOnlyRunnerCommand(command);
-}
-
-function isRunnerConnectRefusal(error: unknown): boolean {
-  return runnerErrorVerdict(error, 'restartBeforeSend') ?? false;
 }
 
 /**
@@ -812,7 +850,8 @@ function isRunnerConnectRefusal(error: unknown): boolean {
  */
 export function isRunnerPreSendRefusal(error: unknown): boolean {
   return (
-    (isRunnerConnectRefusal(error) && isRunnerCommandProvablyUnwritten(error)) ||
+    ((runnerErrorVerdict(error, 'restartBeforeSend') ?? false) &&
+      isRunnerCommandProvablyUnwritten(error)) ||
     shouldRestartRunnerAfterReadinessPreflight(error) ||
     isRunnerBusyError(error)
   );
@@ -910,90 +949,12 @@ export type IosRunnerDeviceStates = Readonly<{
 }>;
 
 /**
- * The device's turn on a startup failure (#2683, #2690 review), applied by the session's startup
- * catch so it reaches every path that stops a runner before it serves a command: a cold build, a warm
- * derived cache that fails at install, or an external xctestrun that never launches. The phone's own
- * state rides along as `details.developerDiskImage` on all of them, because it is a fact whoever is
- * reading this failure wants.
- *
- * It becomes the *reason* only when the failure carries no reason of its own and no rule row matched.
- * `devicectl` reports the image only while the tunnel is up and the phone is booted, so an
- * unavailable reading that reached here is a fact about the device rather than a snapshot of a sleeping
- * phone — but a failure that already named a cause, or that a row looked at and declined to name one
- * for, outranks a state that may have been cleared before the failure was written down. And a command
- * the host killed at its own deadline says nothing about the device either: the build that never
- * finished cannot have been refused for want of developer support, so a timeout outranks a state too.
- * An error that is not an `AppError` comes back untouched: a cancellation and a foreign failure keep
- * their identity.
+ * True when the runner answered that it cannot run Apple's accessibility audit
+ * (`NATIVE_AUDIT_UNAVAILABLE`): its OS is older than iOS 17, or it is not an iOS runner.
  */
-export function enrichRunnerStartupFailureWithDeviceStates(
-  error: unknown,
-  states: IosRunnerDeviceStates | undefined,
-): unknown {
-  if (!states || !(error instanceof AppError)) return error;
-  const details: AppErrorDetails = {
-    ...(error.details ?? {}),
-    developerDiskImage: states.developerDiskImage,
-  };
-  if (states.passcodeRequired !== undefined) details.passcodeRequired = states.passcodeRequired;
-  const unclaimed = claimedStartupFailureReason(error) === undefined;
-  if (
-    unclaimed &&
-    states.developerDiskImage === 'unavailable' &&
-    !startupFailureRuleMatched(error) &&
-    !startupFailureHostDeadlineHit(error)
-  ) {
-    details.reason = RUNNER_STARTUP_FAILURE_REASONS.deviceDeveloperDiskImageUnavailable.reason;
-    details.hint = states.developerDiskImageHint;
-  } else if (
-    states.passcodeRequired === true &&
-    (unclaimed || typeof error.details?.runnerConnectFailureReason === 'string')
-  ) {
-    details.hint = 'Unlock the device and retry.';
-  }
-  return new AppError(error.code, error.message, details, error.cause);
-}
-
-/**
- * The reason a startup failure already carries, discounting the placeholder the classifier publishes
- * when nothing proved a cause. Without this discount the build catch's own
- * `build_failed_unclassified` would read as a claimed cause and silence the device everywhere.
- */
-function claimedStartupFailureReason(error: AppError): RunnerStartupFailureReason | undefined {
-  const reason = error.details?.reason;
-  if (
-    typeof reason !== 'string' ||
-    reason === RUNNER_STARTUP_FAILURE_REASONS.buildFailedUnclassified.reason
-  ) {
-    return undefined;
-  }
-  return reason as RunnerStartupFailureReason;
-}
-
-/**
- * Whether the host's own execution deadline ended the command behind this failure. A build the host
- * killed at `buildTimeoutMs` reaches the startup catch as `build_failed_unclassified` with nothing
- * matched, and an unavailable image sitting on the device would then be named as the cause of a build
- * that was simply too slow (#2690 review). A catch that published a classification carries the answer
- * in `details.startupHostDeadlineHit` for the same reason it carries `startupRuleMatched`: its wrapper
- * buries the tool error a level too deep to inspect. A failure that never passed through such a catch
- * is read here, where the exec's own `timeoutMs` detail is still in reach.
- */
-function startupFailureHostDeadlineHit(error: AppError): boolean {
-  const published = error.details?.startupHostDeadlineHit;
-  if (typeof published === 'boolean') return published;
-  return isCommandTimeoutError(error);
-}
-
-/**
- * Whether a rule row already reached this failure. A catch that published a classification carries its
- * own answer in `details.startupRuleMatched`, because its wrapper keeps the tool's text one level too
- * deep for the rows to read again — re-classifying the wrapper would report "nothing matched" for a
- * failure whose cause a row had just declined to name (#2690 review). A failure that never passed
- * through such a catch is classified here, which is the same answer its own publisher would have given.
- */
-function startupFailureRuleMatched(error: AppError): boolean {
-  const published = error.details?.startupRuleMatched;
-  if (typeof published === 'boolean') return published;
-  return classifyRunnerStartupFailure(error).matched;
+export function isRunnerNativeAuditUnavailableError(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.runnerErrorCode === ('NATIVE_AUDIT_UNAVAILABLE' satisfies RunnerTableErrorCode)
+  );
 }

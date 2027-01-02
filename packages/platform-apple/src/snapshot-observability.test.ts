@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   countDiagnosticEventsByPhase,
   withDiagnosticsScope,
@@ -6,6 +6,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { simulatorAddressFor } from './core/simctl.ts';
+import { setAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
 import { createLaunchObservationProbe } from './snapshot-observability.ts';
 import type {
   SnapshotSourceFailure,
@@ -106,33 +107,106 @@ test('a missing AX server is re-read inside its window until it registers', asyn
   expect(acquire).toHaveBeenCalledTimes(3);
 });
 
-test('an ownership miss after an AX-server miss shrinks the deadline to the ownership window', async () => {
-  // AX-server window (5 s) opens at t=0; the ownership miss at t=2 s must end the wait by t=3 s,
-  // not at t=5 s, so a launch-time system dialog reaches the typed fallback quickly.
+test('a cold bridge can register after the wrong-owner window', async () => {
   let now = 0;
-  let sleeps = 0;
-  const { observe, acquire } = probe(
+  const { observe } = probe(
     [
-      failed('application-server-unavailable', 'transport-failure'),
-      failed('foreground-owner-unverified'),
+      ...Array(11).fill(failed('foreground-owner-unavailable')),
+      failed('automation-mode-unavailable'),
+      acquired(),
     ],
     {
       now: () => now,
       sleep: async (ms) => {
-        // The first poll lands 2 s later (a slow host); every later poll takes what it asked for.
-        sleeps += 1;
-        now += sleeps === 1 ? 2_000 : ms;
+        now += ms;
       },
     },
   );
   await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
+    observation: 'observable',
+  });
+  expect(now).toBe(1_800);
+});
+
+test.for([
+  ['automation-mode-unavailable', 3_000],
+  ['foreground-owner-unavailable', 3_000],
+  ['foreground-owner-unverified', 1_000],
+  ['foreground-owner-changed', 1_000],
+] as const)('empty owner reads cannot extend the %s deadline', async ([first, limit]) => {
+  let now = 0;
+  const { observe } = probe([failed(first), failed('foreground-owner-unavailable')], {
+    now: () => now,
+    sleep: async (ms) => {
+      now += ms;
+    },
+  });
+  await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
     observation: 'unobservable',
     proof: 'launch-transition',
   });
-  expect(now).toBeGreaterThanOrEqual(3_000);
-  expect(now).toBeLessThanOrEqual(3_150);
-  expect(acquire.mock.calls.length).toBeGreaterThan(2);
+  expect(now).toBe(limit);
 });
+
+afterEach(() => setAppleRunnerHostEnvironment({ env: {}, cwd: process.cwd() }));
+
+function enableNativeMode() {
+  setAppleRunnerHostEnvironment({
+    env: { AGENT_DEVICE_IOS_SIMULATOR_NATIVE_ONLY: '1' },
+    cwd: process.cwd(),
+  });
+}
+
+test('a native launch waits for the app to take the foreground during registration', async () => {
+  enableNativeMode();
+
+  let now = 0;
+  const { observe } = probe(
+    [...Array(12).fill(failed('foreground-owner-unverified')), acquired()],
+    {
+      now: () => now,
+      sleep: async (ms) => {
+        now += ms;
+      },
+    },
+  );
+  await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
+    observation: 'observable',
+  });
+  expect(now).toBe(1800);
+});
+
+test.each([false, true])(
+  'an ownership miss after an AX-server miss shrinks the deadline (native mode %s)',
+  async (native) => {
+    if (native) enableNativeMode();
+    // AX-server window (5 s) opens at t=0; the ownership miss at t=2 s must end the wait by t=3 s,
+    // not at t=5 s, so a launch-time system dialog reaches the typed fallback quickly.
+    let now = 0;
+    let sleeps = 0;
+    const { observe, acquire } = probe(
+      [
+        failed('application-server-unavailable', 'transport-failure'),
+        failed('foreground-owner-unverified'),
+      ],
+      {
+        now: () => now,
+        sleep: async (ms) => {
+          // The first poll lands 2 s later (a slow host); every later poll takes what it asked for.
+          sleeps += 1;
+          now += sleeps === 1 ? 2_000 : ms;
+        },
+      },
+    );
+    await expect(observe.awaitObservable(simulator, 'com.example.app', signal())).resolves.toEqual({
+      observation: 'unobservable',
+      proof: 'launch-transition',
+    });
+    expect(now).toBeGreaterThanOrEqual(3_000);
+    expect(now).toBeLessThanOrEqual(3_150);
+    expect(acquire.mock.calls.length).toBeGreaterThan(2);
+  },
+);
 
 test('the last poll is capped to the remaining window', async () => {
   let now = 0;

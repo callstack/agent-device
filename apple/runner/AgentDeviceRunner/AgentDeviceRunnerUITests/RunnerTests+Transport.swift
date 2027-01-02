@@ -202,6 +202,10 @@ extension RunnerTests {
 
     do {
       let command = try JSONDecoder().decode(Command.self, from: body)
+      // This runs on the transport queue, as the self-stop does, so a command either cancels the
+      // stop or arrives after the transport closed.
+      idleStop?.cancel()
+      idleStop = nil
       switch offQueueRoute(for: command) {
       case .inline(let response):
         completion((jsonResponse(status: 200, response: response), false))
@@ -302,7 +306,8 @@ extension RunnerTests {
   /// How the transport answers a command without the journal or the serial command queue. A reply on
   /// either route is no evidence about queued work, which is why the daemon charges neither.
   enum OffQueueRoute {
-    /// Answered on the transport queue: status and uptime read the runner's own state.
+    /// Answered on the transport queue: status and uptime read the runner's own state, and idleStop
+    /// sets the runner's own timer.
     case inline(Response)
     /// Answered on the snapshot bridge queue: the AX tree read never waits behind XCTest main-thread
     /// work, and it changes nothing, so a resend reads the tree again instead of joining a journal entry.
@@ -315,11 +320,29 @@ extension RunnerTests {
       return .inline(executeStatus(command: command))
     case .uptime:
       return .inline(executeUptime())
+    case .idleStop:
+      return .inline(scheduleIdleStop(durationMs: command.durationMs))
     case .snapshotBridge:
       return .snapshotBridge
     default:
       return nil
     }
+  }
+
+  /// Ends a runner that `close` kept, also when its daemon died or the device lost its connection.
+  /// The wall clock keeps running while the device sleeps.
+  private func scheduleIdleStop(durationMs: Double?) -> Response {
+    guard let durationMs, durationMs > 0 else {
+      return errorResponse(
+        code: RunnerWireErrorCode.invalidArgs, message: "idleStop requires a positive durationMs")
+    }
+    let stop = DispatchWorkItem { [weak self] in
+      NSLog("AGENT_DEVICE_RUNNER_IDLE_STOP durationMs=%.0f", durationMs)
+      self?.finish()
+    }
+    idleStop = stop
+    transportQueue.asyncAfter(wallDeadline: .now() + durationMs / 1000, execute: stop)
+    return Response(ok: true, data: DataPayload(message: "idle stop scheduled"))
   }
 
   /// Executes an already-admitted `command` on `commandExecutionQueue`; `completion` runs on that

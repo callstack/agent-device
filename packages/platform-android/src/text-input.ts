@@ -176,9 +176,7 @@ async function fillAndroidAfterPreRead(
         const verification = await fillAndroidImeHelper(
           device,
           channel.packageName,
-          x,
-          y,
-          text,
+          input,
           beforeTarget,
           helper,
         );
@@ -402,24 +400,26 @@ async function typeAndroidImeHelper(
   delayMs: number,
 ): Promise<void> {
   const adb = resolveAndroidAdbExecutor(device);
-  const chunkLine =
-    delayMs > 0 ? (line: string) => chunkAndroidInputText(line, 1) : chunkAndroidImeHelperText;
-  await sendAndroidTextSteps(device, planAndroidTextSteps(text, chunkLine, delayMs), {
-    delayMs,
-    sendChunk: (chunk) => sendAndroidImeHelperTextCommitted(adb, packageName, chunk),
-  });
+  const chunkLine = (line: string) => chunkAndroidImeText(line, delayMs);
+  await sendAndroidTextSteps(device, planAndroidTextSteps(text, chunkLine, delayMs), (chunk) =>
+    sendAndroidImeHelperTextCommitted(adb, packageName, chunk),
+  );
   emitAndroidTextDiagnostic('type', 'test-ime', text);
+}
+
+/** A paced entry commits one code point per broadcast; an unpaced one fills each broadcast. */
+function chunkAndroidImeText(text: string, delayMs: number): string[] {
+  return delayMs > 0 ? chunkAndroidInputText(text, 1) : chunkAndroidImeHelperText(text);
 }
 
 async function fillAndroidImeHelper(
   device: DeviceInfo,
   packageName: string,
-  x: number,
-  y: number,
-  text: string,
+  input: { x: number; y: number; text: string; delayMs: number },
   beforeTarget: AndroidFillVerification['targetInput'],
   helper: AndroidHelperSessionOptions,
 ): Promise<AndroidFillVerification> {
+  const { x, y, text, delayMs } = input;
   const adb = resolveAndroidAdbExecutor(device);
   let dispatchedSteps = 0;
   // Text chunks of the current attempt that the helper acked as committed. The clear is not one of
@@ -443,7 +443,8 @@ async function fillAndroidImeHelper(
     if (text) {
       // Dispatched in code-point-safe chunks within the helper's declared byte bound; every chunk
       // must ack as committed. Field content stays owned by the single read-back below.
-      for (const piece of chunkAndroidImeHelperText(text)) {
+      for (const piece of chunkAndroidImeText(text, delayMs)) {
+        if (delayMs > 0 && ackedTextChunks > 0) await sleep(delayMs);
         await sendAndroidImeHelperTextCommitted(adb, packageName, piece);
         dispatchedSteps += 1;
         ackedTextChunks += 1;
@@ -511,66 +512,53 @@ async function typeAndroidShell(
     device,
     planAndroidTextSteps(
       options.text,
-      (line) => chunkAndroidInputText(line, options.chunkSize),
+      (line) => chunkAndroidShellText(line, options.chunkSize),
       options.delayMs,
     ),
-    {
-      delayMs: options.delayMs,
-      sendChunk: async (chunk) => {
-        try {
-          await typeAndroidShellChunk(device, chunk);
-        } catch (error) {
-          throw discloseAdbInputDispatch(error);
-        }
-      },
+    async (chunk) => {
+      try {
+        await typeAndroidShellChunk(device, chunk);
+      } catch (error) {
+        throw discloseAdbInputDispatch(error);
+      }
     },
   );
   emitAndroidTextDiagnostic(options.action, 'adb-shell', options.text);
 }
 
-/**
- * One step of multi-line text entry: a chunk of one line (empty for an empty line, which sends
- * nothing), or the ENTER keyevent between lines. A chunk pauses after itself unless it ends the text.
- */
-type AndroidTextStep = { kind: 'chunk'; text: string; pauseAfter: boolean } | { kind: 'enter' };
+type AndroidTextStep = { kind: 'chunk'; text: string } | { kind: 'enter' };
+type AndroidTextPlan = { steps: readonly AndroidTextStep[]; delayMs: number };
 
 function planAndroidTextSteps(
   text: string,
   chunkLine: (line: string) => string[],
   delayMs: number,
-): AndroidTextStep[] {
-  const parts = text.split('\n');
-  return parts.flatMap((part, partIndex) => {
-    const chunks = chunkLine(part);
-    const lastPart = partIndex + 1 === parts.length;
-    const chunkSteps = chunks.map((chunk, chunkIndex): AndroidTextStep => ({
-      kind: 'chunk',
-      text: chunk,
-      pauseAfter: delayMs > 0 && !(lastPart && chunkIndex + 1 === chunks.length),
-    }));
-    return lastPart ? chunkSteps : [...chunkSteps, { kind: 'enter' }];
-  });
+): AndroidTextPlan {
+  const steps: AndroidTextStep[] = [];
+  for (const [index, line] of text.split('\n').entries()) {
+    if (index > 0) steps.push({ kind: 'enter' });
+    for (const chunk of chunkLine(line)) {
+      if (chunk) steps.push({ kind: 'chunk', text: chunk });
+    }
+  }
+  return { steps, delayMs };
 }
 
-/** Each non-empty chunk and each ENTER is one dispatched step of the series. */
 async function sendAndroidTextSteps(
   device: DeviceInfo,
-  steps: readonly AndroidTextStep[],
-  options: { delayMs: number; sendChunk: (chunk: string) => Promise<void> },
+  plan: AndroidTextPlan,
+  sendChunk: (chunk: string) => Promise<void>,
 ): Promise<void> {
   let dispatchedSteps = 0;
   try {
-    for (const step of steps) {
+    for (const step of plan.steps) {
+      if (dispatchedSteps > 0 && plan.delayMs > 0) await sleep(plan.delayMs);
       if (step.kind === 'enter') {
         await pressAndroidEnterKey(device);
-        dispatchedSteps += 1;
-        continue;
+      } else {
+        await sendChunk(step.text);
       }
-      if (step.text) {
-        await options.sendChunk(step.text);
-        dispatchedSteps += 1;
-      }
-      if (step.pauseAfter) await sleep(options.delayMs);
+      dispatchedSteps += 1;
     }
   } catch (error) {
     throw discloseDispatchAfterSteps(error, dispatchedSteps);
@@ -714,6 +702,11 @@ function isAndroidShellTextSupported(text: string): boolean {
     }
   }
   return true;
+}
+
+function chunkAndroidShellText(text: string, chunkSize: number): string[] {
+  // Each input text call decodes %s as a space. Split literal pairs before encoding real spaces.
+  return text.split(/(?<=%)(?=s)/).flatMap((part) => chunkAndroidInputText(part, chunkSize));
 }
 
 function encodeAndroidInputText(text: string): string {

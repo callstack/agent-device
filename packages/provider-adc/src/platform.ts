@@ -27,7 +27,10 @@ import { INTERACTOR_OPERATIONS } from '@agent-device/contracts/interactor-operat
 import { bindAdmittedProviderInteractorOperations } from '@agent-device/contracts/interactor-operation-binding';
 import { settingsRuntimeOperationFacts } from '@agent-device/contracts/settings-runtime';
 import { perfRuntimeOperationFacts } from '@agent-device/contracts/perf-runtime';
-import { availableApplicationLifecycleOperations } from '@agent-device/contracts/application-lifecycle-runtime';
+import {
+  availableApplicationLifecycleOperations,
+  type CloseApplicationInput,
+} from '@agent-device/contracts/application-lifecycle-runtime';
 import {
   bindDirectApplicationLifecycle,
   bindProviderApplicationLifecycleInteractor,
@@ -38,6 +41,7 @@ import {
 } from '@agent-device/platform-android/mechanics';
 
 import { adcInstaller } from './install.ts';
+import { isReconnecting } from './private-server.ts';
 import type { AdcSession } from './runtime.ts';
 
 const available = { available: true } as const;
@@ -46,28 +50,31 @@ const unavailable = createFullyUnavailablePlatformRuntimeFacts(unsupported);
 const disconnected = createFullyUnavailablePlatformRuntimeFacts(
   unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason),
 );
+const mediaUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'media add is not available on ADC devices.',
+);
 const locationCoordinatesUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedDeviceKind.reason,
-  'ADC devices are physical. Use an Android emulator to set location coordinates.',
+  'ADC devices do not support setting location coordinates. Use an Android emulator.',
 );
 const permissionOtherAppUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'ADC changes permissions only for the session app. Open the app first, and name no other app.',
 );
 
-function releaseMetroOnLease(release: () => Promise<void>) {
-  return async () => {
-    try {
-      await release();
-    } catch (error) {
-      // The reverse transport dies with the private ADB server. Other failures need a retry.
-      if (
-        !(error instanceof AppError) ||
-        error.details?.reason !== LEASE_REASONS.connectionClosed.reason
-      )
-        throw error;
-    }
-  };
+/** Cleanup of an ending session must not fail only because the device connection is gone. */
+function toleratesEndedConnection(error: unknown) {
+  if (isReconnecting(error)) return;
+  if (error instanceof AppError && error.details?.reason === LEASE_REASONS.connectionClosed.reason)
+    return;
+  throw error;
+}
+
+function endsOnlyTheSession(input: CloseApplicationInput) {
+  const { endingSession, ensureReady, mode, positionals, appBundleId } = input;
+  if (!endingSession || ensureReady || mode === 'kill') return false;
+  return positionals.every((app) => app === appBundleId);
 }
 
 export async function createPlatformOwner(
@@ -178,6 +185,7 @@ export async function createPlatformOwner(
         deployMaterializedApp: available,
         uninstallApp: available,
         sendPushNotification: available,
+        addMedia: mediaUnavailable,
       },
     };
   }
@@ -211,12 +219,7 @@ export async function createPlatformOwner(
           facts,
           operations: {
             async closeApplication(input) {
-              if (
-                !input.endingSession ||
-                input.ensureReady ||
-                input.mode === 'kill' ||
-                input.positionals.some((app) => app !== input.appBundleId)
-              ) {
+              if (!endsOnlyTheSession(input)) {
                 throw new AppError('DEVICE_NOT_FOUND', 'ADC lease is closed.', {
                   reason: LEASE_REASONS.connectionClosed.reason,
                 });
@@ -244,6 +247,7 @@ export async function createPlatformOwner(
       }
       async function readyDevice() {
         requireInteractor();
+        session.requireOnline();
         return device;
       }
       const interaction = bindProviderInteractionOperations({
@@ -280,12 +284,30 @@ export async function createPlatformOwner(
       const lifecycle: typeof direct = {
         ...direct,
         applyRuntimeHints: metro.applyRuntimeHints,
-        clearRuntimeHints: metro.clearRuntimeHints,
+        clearRuntimeHints: async (input) => {
+          const clearing = metro.clearRuntimeHints(input);
+          await (input.endingSession ? clearing.catch(toleratesEndedConnection) : clearing);
+        },
+        closeApplication: async (input) => {
+          const closing = direct.closeApplication(input);
+          await (endsOnlyTheSession(input) ? closing.catch(toleratesEndedConnection) : closing);
+        },
         prepareApplicationOpen: async (input) => {
           await direct.prepareApplicationOpen(input);
           return {
-            startMetroForward: async (port: number) =>
-              releaseMetroOnLease(await metro.forward(port)),
+            startMetroForward: async (port: number) => {
+              const { reverses } = session;
+              const endpoint = `tcp:${port}`;
+              const existing = reverses.get(endpoint);
+              const release = await metro.forward(port);
+              const created = reverses.get(endpoint);
+              return async () => {
+                // A forward can also reuse a reverse that it does not own.
+                if (created !== existing && reverses.get(endpoint) === created)
+                  reverses.delete(endpoint);
+                await release().catch(toleratesEndedConnection);
+              };
+            },
           };
         },
         openApplication: async (input) =>

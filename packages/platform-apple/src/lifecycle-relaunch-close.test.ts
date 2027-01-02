@@ -132,6 +132,7 @@ test('a physical iOS relaunch waits for the runner prewarm and reports its timin
   const events: string[] = [];
   const { host, appleApplications } = lifecycleHost({
     events,
+    hasLiveRunnerSession: true,
     prewarmRunnerSession: () =>
       new Promise<void>((resolve) => {
         events.push('prewarm-start');
@@ -164,7 +165,7 @@ test('a physical iOS relaunch waits for the runner prewarm and reports its timin
 
 test('a physical iOS relaunch without an existing session closes then opens the target app', async () => {
   const events: string[] = [];
-  const { host, appleApplications } = lifecycleHost({ events });
+  const { host, appleApplications } = lifecycleHost({ events, hasLiveRunnerSession: true });
 
   await bind(host, device).openApplication({ ...openInput(), hasExistingSession: false });
 
@@ -175,6 +176,15 @@ test('a physical iOS relaunch without an existing session closes then opens the 
     'reset-runner-target',
   ]);
   expect(appleApplications.stopRunnerSession).not.toHaveBeenCalled();
+});
+
+test('a physical iOS relaunch whose prewarm left no live runner sends no target reset', async () => {
+  const events: string[] = [];
+  const { host } = lifecycleHost({ events, hasLiveRunnerSession: false });
+
+  await bind(host, device).openApplication(openInput());
+
+  expect(events).toEqual(['close:com.example.app', 'open:com.example.app', 'prewarm']);
 });
 
 test.each([
@@ -201,6 +211,79 @@ test.each([
     );
   },
 );
+
+test.each([
+  { name: 'an iPhone', overrides: {}, stopsRunner: false },
+  { name: 'an iPad', overrides: { appleOs: 'ipados' }, stopsRunner: false },
+  {
+    name: 'an XCTest-backed iPhone',
+    overrides: { iosPhysicalDeviceBackend: 'xctest' },
+    stopsRunner: true,
+  },
+  { name: 'an Apple TV', overrides: { appleOs: 'tvos', target: 'tv' }, stopsRunner: true },
+  { name: 'a Vision Pro', overrides: { appleOs: 'visionos' }, stopsRunner: true },
+] as const)(
+  'a close that ends the session on $name stops the runner first: $stopsRunner',
+  async ({ overrides, stopsRunner }) => {
+    const events: string[] = [];
+    const { host } = lifecycleHost({ events });
+
+    await bind(host, { ...device, ...overrides }).closeApplication({
+      appBundleId: 'com.example.app',
+      positionals: ['com.example.app'],
+      surface: 'app',
+      endingSession: true,
+      execution: {},
+    });
+
+    expect(events).toEqual(
+      stopsRunner
+        ? [`stop-runner:${device.id}`, 'close:com.example.app']
+        : ['close:com.example.app'],
+    );
+  },
+);
+
+test.each([
+  { name: 'an iPhone', overrides: {}, resets: true },
+  { name: 'an iPad', overrides: { appleOs: 'ipados' }, resets: true },
+  {
+    name: 'an XCTest-backed iPhone',
+    overrides: { iosPhysicalDeviceBackend: 'xctest' },
+    resets: false,
+  },
+] as const)(
+  'a new session on $name with a live runner resets its target: $resets',
+  async ({ overrides, resets }) => {
+    const events: string[] = [];
+    const { host } = lifecycleHost({ events, hasLiveRunnerSession: true });
+
+    await bind(host, { ...device, ...overrides }).openApplication({
+      ...openInput(),
+      hasExistingSession: false,
+      relaunch: false,
+    });
+
+    expect(events).toEqual([
+      'open:com.example.app',
+      'prewarm',
+      ...(resets ? ['reset-runner-target'] : []),
+    ]);
+  },
+);
+
+test('a new session on a physical iPhone without a live runner sends no target reset', async () => {
+  const events: string[] = [];
+  const { host } = lifecycleHost({ events, hasLiveRunnerSession: false });
+
+  await bind(host, device).openApplication({
+    ...openInput(),
+    hasExistingSession: false,
+    relaunch: false,
+  });
+
+  expect(events).toEqual(['open:com.example.app', 'prewarm']);
+});
 
 test('close finalization releases the runner before it dismisses close alerts', async () => {
   const events: string[] = [];

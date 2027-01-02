@@ -139,7 +139,7 @@ test('target verification captures through the request-bound capture and records
   expect(disclosures()).toEqual([]);
 });
 
-function scopedAssertionScene(scope: string) {
+function scopedReadScene(scope: string, step: string) {
   const fixture = selectorCaptureFixture({
     snapshot: ({ options }) => {
       const capture = bridgeSaveButton();
@@ -151,12 +151,8 @@ function scopedAssertionScene(scope: string) {
     },
   });
   const scene = replayScriptScene(
-    'agent-device-replay-scoped-is-',
-    [
-      `env PANEL=${scope}`,
-      SAVE_ANNOTATION,
-      'is text id="save" "Save" --raw --depth 0 --scope "${PANEL}"',
-    ],
+    'agent-device-replay-scoped-read-',
+    [`env PANEL=${scope}`, SAVE_ANNOTATION, step + ' --raw --depth 0 --scope "${PANEL}"'],
     {
       inspectFacts: fixture.inspectFacts,
       platformServices: daemonPlatformServicesFixture(),
@@ -166,8 +162,10 @@ function scopedAssertionScene(scope: string) {
   return { scene, captures: fixture.captures };
 }
 
-test('a recorded is assertion verifies the same scoped node position that dispatch guards', async () => {
-  const { scene, captures } = scopedAssertionScene('Save');
+const scopedReads = ['is text id="save" "Save"', 'get text id="save"'];
+
+test.each(scopedReads)('%s guards the scoped node position', async (step) => {
+  const { scene, captures } = scopedReadScene('Save', step);
   const response = await scene.replay();
 
   expect(response.ok).toBe(true);
@@ -185,8 +183,8 @@ test('a recorded is assertion verifies the same scoped node position that dispat
   ]);
 });
 
-test('a recorded is target outside the scope fails before dispatch and reports the full screen', async () => {
-  const { scene, captures } = scopedAssertionScene('Back');
+test.each(scopedReads)('%s reports the full screen on a scoped miss', async (step) => {
+  const { scene, captures } = scopedReadScene('Back', step);
   const response = await scene.replay();
 
   expect(scene.invoked).toHaveLength(0);

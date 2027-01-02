@@ -209,9 +209,11 @@ export async function awaitAppleAlert(
  *
  * A labeled accept or dismiss retries absence only, never an unreadable prompt.
  *
- * Retries start within `ALERT_ACTION_RETRY_MS`. Each XCTest runner retry gets at least
- * `ALERT_MIN_READ_BUDGET_MS` to avoid cutting alert acquisition short, so an in-flight retry
- * can finish after the retry window. The macOS helper ignores the read budget.
+ * Retries start within `ALERT_ACTION_RETRY_MS`. That window bounds when an attempt may start, not
+ * how long it may run: a retry that meets the prompt has to find its button, press it and confirm
+ * the dismissal, the same work as a first attempt, so every XCTest runner attempt gets the same
+ * budget and an in-flight retry can finish after the retry window. An attempt that finds no alert
+ * answers in tens of milliseconds whatever its budget. The macOS helper ignores the budget.
  */
 export async function actOnAppleAlert(
   device: DeviceInfo,
@@ -221,17 +223,12 @@ export async function actOnAppleAlert(
   env: Readonly<EnvMap>,
 ): Promise<Record<string, unknown>> {
   const runAlert = runAppleAlert(device, runnerOptions, options, env);
-  const runnerTimeoutMs = isIosFamily(device) ? DEFAULT_ALERT_TIMEOUT_MS : ALERT_ACTION_RETRY_MS;
+  const attemptBudgetMs = isIosFamily(device) ? DEFAULT_ALERT_TIMEOUT_MS : ALERT_ACTION_RETRY_MS;
   const start = Date.now();
   let lastError: unknown;
-  let firstAttempt = true;
   while (Date.now() - start < ALERT_ACTION_RETRY_MS) {
     try {
-      const budgetMs = firstAttempt
-        ? runnerTimeoutMs
-        : Math.max(remainingBudgetMs(start, ALERT_ACTION_RETRY_MS), ALERT_MIN_READ_BUDGET_MS);
-      firstAttempt = false;
-      return await runAlert(action, budgetMs);
+      return await runAlert(action, attemptBudgetMs);
     } catch (error) {
       lastError = error;
       if (!isAlertRetriableError(error)) break;

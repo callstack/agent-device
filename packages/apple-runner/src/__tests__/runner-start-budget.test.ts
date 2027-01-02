@@ -7,12 +7,20 @@ import {
   createRequestCanceledError,
   isRequestCanceledError,
 } from '@agent-device/kernel/errors';
-import { IOS_SIMULATOR } from './device-fixtures.ts';
+import { Deadline } from '../host.ts';
+import { IOS_DEVICE, IOS_SIMULATOR, MACOS_DEVICE } from './device-fixtures.ts';
 import { appleRunnerTestHost } from '../test-host.ts';
 import {
+  openRunnerStartBudget,
   raceRunnerStartAgainstCaller,
   reserveRunnerStartOwnerInterest,
+  resolveRunnerLaunchReadinessMs,
 } from '../runner-start-budget.ts';
+import {
+  RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS,
+  RUNNER_STARTUP_TIMEOUT_MS,
+} from '../runner-startup-transport.ts';
+import { readRunnerStartupTimeoutMs } from '../runner-exchange.ts';
 import { registerRunnerPrepProcess } from '../runner-artifact.ts';
 import {
   addRunnerStartWaiter,
@@ -343,4 +351,63 @@ test('a settled start releases owner interest', async () => {
 
   assert.ok(signaledPids().includes(5454), 'with the owner counted out, the joiner is last');
   assert.equal(admission.admitted, false);
+});
+
+test('default launch readiness outlasts XCTest automation-mode wait on physical iOS devices only', () => {
+  const defaultBudget = openRunnerStartBudget({});
+  try {
+    assert.equal(
+      resolveRunnerLaunchReadinessMs(defaultBudget, IOS_DEVICE),
+      RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS,
+      'physical iOS devices must outlast XCTAutomationSupport 60s enabling-automation-mode wait',
+    );
+    assert.ok(
+      RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS > 60_000,
+      'physical readiness window must strictly exceed Apple XCTest 60s waiter',
+    );
+    assert.equal(
+      resolveRunnerLaunchReadinessMs(defaultBudget, IOS_SIMULATOR),
+      RUNNER_STARTUP_TIMEOUT_MS,
+      'simulators keep the 45s default launch readiness window',
+    );
+    assert.equal(
+      resolveRunnerLaunchReadinessMs(defaultBudget, MACOS_DEVICE),
+      RUNNER_STARTUP_TIMEOUT_MS,
+      'macOS desktop target keeps the 45s default window despite kind === device',
+    );
+  } finally {
+    defaultBudget.close();
+  }
+
+  const tightBudget = openRunnerStartBudget({ startupTimeoutMs: 30_000 });
+  try {
+    const remaining = resolveRunnerLaunchReadinessMs(tightBudget, IOS_DEVICE);
+    assert.ok(
+      remaining > 0 && remaining <= 30_000,
+      'explicit startupTimeoutMs still bounds physical readiness',
+    );
+    const boundedSessionTimeout = readRunnerStartupTimeoutMs({
+      launchDeadline: Deadline.fromTimeoutMs(remaining),
+      device: IOS_DEVICE,
+    });
+    assert.ok(
+      boundedSessionTimeout > 0 && boundedSessionTimeout <= 30_000,
+      'readRunnerStartupTimeoutMs honors the session launch deadline derived from explicit startupTimeoutMs',
+    );
+  } finally {
+    tightBudget.close();
+  }
+
+  assert.equal(
+    readRunnerStartupTimeoutMs({ launchDeadline: undefined, device: IOS_DEVICE }),
+    RUNNER_PHYSICAL_STARTUP_TIMEOUT_MS,
+  );
+  assert.equal(
+    readRunnerStartupTimeoutMs({ launchDeadline: undefined, device: IOS_SIMULATOR }),
+    RUNNER_STARTUP_TIMEOUT_MS,
+  );
+  assert.equal(
+    readRunnerStartupTimeoutMs({ launchDeadline: undefined, device: MACOS_DEVICE }),
+    RUNNER_STARTUP_TIMEOUT_MS,
+  );
 });

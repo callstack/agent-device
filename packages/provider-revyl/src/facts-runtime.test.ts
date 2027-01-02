@@ -47,6 +47,7 @@ const EXPECTED_CELLS = {
   tapPoint: 'available',
 
   acceptAlert: 'mode',
+  addMedia: 'mode',
   back: 'mode',
   actionButton: 'mode',
   appLogCleanup: 'mode',

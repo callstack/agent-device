@@ -37,7 +37,7 @@ Works with Claude Code, Codex, Cursor, Windsurf, Cline, Goose, and any agent tha
 Install the CLI and check setup. It requires Node.js 22.12 or newer; web automation requires Node.js 24 or newer. See [Installation](https://agent-device.dev/docs/installation) for target requirements.
 
 ```bash
-npm install -g agent-device@nightly-0.22
+npm install -g agent-device@latest
 agent-device doctor
 agent-device help workflow
 ```
@@ -46,13 +46,27 @@ Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links
 
 ### Cursor plugin manifest
 
-The [Cursor-format manifest](.cursor-plugin/plugin.json) points to four [skills](skills/): device automation, iOS simulators, Android emulators, and exploratory testing. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
+The [Cursor-format manifest](.cursor-plugin/plugin.json) points to five [skills](skills/): device automation, iOS simulators, Android emulators, exploratory testing, and parallel testing on iOS and Android. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
 
 With your app installed on a local simulator, try this prompt:
 
 > Use agent-device to open my app on the local iOS simulator. Check the sign-in screen and save a screenshot. If no simulator is available, stop.
 
 Local use needs no DeviceRouter account. For paid hosted sessions, see [Cloud devices with DeviceRouter](#cloud-devices-with-devicerouter).
+
+### Test iOS and Android apps in parallel
+
+For a coding agent that can delegate tasks, install the [swarm-verify skill](skills/swarm-verify/SKILL.md) after the CLI.
+
+```bash
+npx skills add callstack/agent-device --skill swarm-verify
+```
+
+Give the agent a simulator `.app` and bundle ID or an Android APK and package name. Try this prompt with a demo build.
+
+> Use /swarm-verify on two local devices. Have one agent check search and the other check cart updates. Use test data. Stop before checkout. Report any bugs with screenshots.
+
+See [parallel testing setup](https://agent-device.dev/docs/agent-setup#test-apps-in-parallel) for local tools and cloud limits.
 
 ### Drive an app from the CLI
 

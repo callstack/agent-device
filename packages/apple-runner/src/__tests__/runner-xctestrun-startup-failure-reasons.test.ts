@@ -9,13 +9,13 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { ExecResult } from '@agent-device/host-kit/command';
 import { createRunnerPhaseBudget, ensureXctestrunArtifact } from '../runner-xctestrun.ts';
 import {
-  enrichRunnerStartupFailureWithDeviceStates,
   RUNNER_DEVICE_READINESS_FAILURE_REASONS,
   RUNNER_ERROR_RULES,
   classifyRunnerStartupFailure,
   RUNNER_STARTUP_FAILURE_REASONS,
   type RunnerStartupFailureReason,
 } from '../runner-error-classification.ts';
+import { enrichRunnerStartupFailureWithDeviceStates } from '../runner-device-state-enrichment.ts';
 import { assertDevToolsSecurityForIosRunner } from '../runner-dev-tools-security.ts';
 import { STUBBED_APPLE_TOOLCHAIN } from './apple-toolchain-fixtures.ts';
 import { IOS_DEVICE } from './device-fixtures.ts';
@@ -71,6 +71,8 @@ const HINT_FOR_REASON: Record<RunnerStartupFailureReason, string> = {
   // `runner-device-readiness.test.ts` is where the preflight publishing them is asserted.
   device_developer_mode_disabled: IOS_DEVICE_DEVELOPER_MODE_OFF_HINT,
   device_developer_disk_image_unavailable: IOS_DEVICE_DEVELOPER_DISK_IMAGE_HINT,
+  runner_listener_port_in_use: 'already in use',
+  runner_automation_mode_stalled: 'UI Automation prompt',
   build_failed_unclassified: 'clean:xcuitest',
 };
 

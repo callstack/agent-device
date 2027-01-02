@@ -2,7 +2,7 @@ import type { Platform, PublicPlatform } from '@agent-device/kernel/device';
 import type { DisambiguationTiebreak } from '@agent-device/contracts/interaction';
 import type { SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { SnapshotState } from '@agent-device/contracts/snapshot-model';
-import { createSnapshotVisibility } from '@agent-device/contracts/snapshot';
+import { createSnapshotVisibility, sharedReadableText } from '@agent-device/contracts/snapshot';
 import { matchesSelector } from './match.ts';
 import type { Selector, SelectorChain } from './parse.ts';
 import type {
@@ -62,39 +62,41 @@ export function resolveSelectorChainDomain(
   const diagnostics: SelectorDiagnostics[] = [];
   let firstMatch: AstSelectorChainMatchList | null = null;
   for (const [i, selector] of chain.selectors.entries()) {
-    const summary = analyzeSelectorMatches(nodes, selector, options.platform, requireRect);
-    diagnostics.push({ selector: selector.raw, matches: summary.count });
-    if (summary.count === 0 || !summary.firstNode) continue;
-    firstMatch ??= { selector, selectorIndex: i, matchedNodes: summary.candidates };
-    if (requireUnique && summary.count !== 1) {
-      if (!options.disambiguateAmbiguous || !summary.disambiguated || !summary.tiebreak) continue;
+    const candidates = collectMatches(nodes, selector, options.platform, requireRect);
+    const count = candidates.length;
+    diagnostics.push({ selector: selector.raw, matches: count });
+    const firstNode = candidates[0];
+    if (!firstNode) continue;
+    firstMatch ??= { selector, selectorIndex: i, matchedNodes: candidates };
+    const answersOneText = options.acceptSharedText && sharedReadableText(candidates) !== undefined;
+    if (requireUnique && count !== 1 && !answersOneText) {
+      const winner = options.disambiguateAmbiguous && disambiguateMatches(nodes, candidates);
+      if (!winner) continue;
       return {
-        matchedNodes: summary.candidates,
+        matchedNodes: candidates,
         firstMatch,
         resolution: {
-          node: summary.disambiguated,
+          node: winner.node,
           selector,
           selectorIndex: i,
-          matches: summary.count,
+          matches: count,
           diagnostics,
           disambiguation: {
-            matchCount: summary.count,
-            tiebreak: summary.tiebreak,
-            alternatives: summary.candidates.filter(
-              (candidate) => candidate !== summary.disambiguated,
-            ),
+            matchCount: count,
+            tiebreak: winner.tiebreak,
+            alternatives: candidates.filter((candidate) => candidate !== winner.node),
           },
         },
       };
     }
     return {
-      matchedNodes: summary.candidates,
+      matchedNodes: candidates,
       firstMatch,
       resolution: {
-        node: summary.firstNode,
+        node: firstNode,
         selector,
         selectorIndex: i,
-        matches: summary.count,
+        matches: count,
         diagnostics,
       },
     };
@@ -132,10 +134,6 @@ export type AstSelectorChainMatchList = {
  * above). Published through `agent-device/selectors` (#3180) so a consumer
  * applies its OWN strictness to the same matched-node domain the daemon
  * resolves against, instead of reimplementing term matching.
- *
- * ADR 0012 migration step 4 kept this mirroring `analyzeSelectorMatches`'s
- * alternate-selection exactly, so a replay-time verifier computes `matchCount`
- * and the recorded-identity set over the SAME domain resolution itself used.
  */
 export function listSelectorChainMatches(
   nodes: SnapshotState['nodes'],
@@ -144,20 +142,17 @@ export function listSelectorChainMatches(
 ): AstSelectorChainMatchList | null {
   const requireRect = options.requireRect ?? false;
   for (const [i, selector] of chain.selectors.entries()) {
-    const matchedNodes = nodes.filter((node) => {
-      if (requireRect && !node.rect) return false;
-      return matchesSelector(node, selector, options.platform);
-    });
+    const matchedNodes = collectMatches(nodes, selector, options.platform, requireRect);
     if (matchedNodes.length > 0) return { selector, selectorIndex: i, matchedNodes };
   }
   return null;
 }
 
 const SELECTOR_NO_MATCH_HINT =
-  'Selector text/label values match exactly (quote multi-word values: text="Sign in"). Run snapshot -i to see current elements and refs, or use find <text> for contains matching.';
+  'Selector text/label values match exactly (quote multi-word values: text="Sign in"). Run snapshot -i to see current elements and refs, or use find text "<text>" list for contains matching.';
 
 const SELECTOR_NOT_UNIQUE_HINT =
-  'Add more terms to disambiguate (e.g. role=button text="Sign in"), use an @ref from snapshot -i, or use find <text> --first/--last.';
+  'Add more terms to disambiguate (e.g. role=button text="Sign in") or use an @ref from snapshot -i; find text "<text>" list shows the candidates.';
 
 export const STALE_REF_HINT =
   'Snapshot refs expire when the UI changes. Run snapshot -i and retry with a fresh @ref.';
@@ -183,49 +178,36 @@ export function formatSelectorFailure(
 }
 
 type DisambiguationState = {
-  best: SnapshotNode | null;
+  best: SnapshotNode;
   bestVisible: boolean;
   tie: boolean;
 };
 
-function analyzeSelectorMatches(
+function collectMatches(
   nodes: SnapshotState['nodes'],
   selector: Selector,
   platform: Platform | PublicPlatform,
   requireRect: boolean,
-): {
-  count: number;
-  firstNode: SnapshotNode | null;
-  disambiguated: SnapshotNode | null;
-  tiebreak: DisambiguationTiebreak | null;
-  /** Every matched node (winner included), document order. */
-  candidates: SnapshotNode[];
-} {
-  let count = 0;
-  let firstNode: SnapshotNode | null = null;
-  const candidates: SnapshotNode[] = [];
-  const state: DisambiguationState = { best: null, bestVisible: false, tie: false };
-  // Lazily built: only ambiguous matches pay for viewport inference, and both
-  // maps are built once per alternative so N ambiguous candidates share one
-  // whole-tree pass instead of the visibility resolver re-deriving the
-  // viewport rects for each candidate it is asked about (#1970).
-  const visibility = createSnapshotVisibility(nodes);
-  const isVisible = visibility.isVisibleOnScreen;
-  for (const node of nodes) {
-    if (requireRect && !node.rect) continue;
-    if (!matchesSelector(node, selector, platform)) continue;
-    count += 1;
-    firstNode ??= node;
-    candidates.push(node);
-    accumulateDisambiguationCandidate(state, node, isVisible);
+): SnapshotNode[] {
+  return nodes.filter((node) => {
+    if (requireRect && !node.rect) return false;
+    return matchesSelector(node, selector, platform);
+  });
+}
+
+function disambiguateMatches(
+  nodes: SnapshotState['nodes'],
+  candidates: readonly SnapshotNode[],
+): { node: SnapshotNode; tiebreak: DisambiguationTiebreak } | null {
+  const isVisible = createSnapshotVisibility(nodes).isVisibleOnScreen;
+  const best = candidates[0]!;
+  const state: DisambiguationState = { best, bestVisible: isVisible(best), tie: false };
+  for (let i = 1; i < candidates.length; i += 1) {
+    accumulateDisambiguationCandidate(state, candidates[i]!, isVisible);
   }
-  return {
-    count,
-    firstNode,
-    disambiguated: state.tie ? null : state.best,
-    tiebreak: state.tie ? null : findDecidingTiebreak(candidates, state.best, isVisible),
-    candidates,
-  };
+  if (state.tie) return null;
+  const tiebreak = findDecidingTiebreak(candidates, state.best, isVisible);
+  return tiebreak ? { node: state.best, tiebreak } : null;
 }
 
 // A closed drawer or off-viewport carousel keeps its items in the tree at
@@ -238,11 +220,6 @@ function accumulateDisambiguationCandidate(
   node: SnapshotNode,
   isVisible: (node: SnapshotNode) => boolean,
 ): void {
-  if (!state.best) {
-    state.best = node;
-    return;
-  }
-  state.bestVisible ||= isVisible(state.best);
   const nodeVisible = isVisible(node);
   if (nodeVisible !== state.bestVisible) {
     if (nodeVisible) {
@@ -264,10 +241,9 @@ function accumulateDisambiguationCandidate(
 // Disclosure only (winner vs strongest challenger); never picks the winner.
 function findDecidingTiebreak(
   candidates: readonly SnapshotNode[],
-  winner: SnapshotNode | null,
+  winner: SnapshotNode,
   isVisible: (node: SnapshotNode) => boolean,
 ): DisambiguationTiebreak | null {
-  if (!winner) return null;
   let runnerUp: SnapshotNode | null = null;
   for (const candidate of candidates) {
     if (candidate === winner) continue;

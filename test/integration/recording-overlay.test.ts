@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
   analyzeOverlayCrop,
@@ -268,6 +268,13 @@ function assertRecordingArtifacts(result: ReturnType<typeof runCliJson>, outPath
   assert.ok(
     existsSync(String(result.json?.data?.telemetryPath)),
     `expected telemetry sidecar at ${String(result.json?.data?.telemetryPath)}`,
+  );
+  assert.deepEqual(
+    readdirSync(path.dirname(outPath)).filter((name) =>
+      name.startsWith(`.${path.parse(outPath).name}.`),
+    ),
+    [],
+    'expected no temporary overlay files beside the recording',
   );
   assert.equal(
     result.json?.data?.artifacts?.some(

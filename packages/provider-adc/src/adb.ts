@@ -31,8 +31,39 @@ const STREAM_CLOSED: AndroidAdbFailureClassification = {
   retriable: true,
 };
 
-function endedWithoutExitStatus(result: { exitCode?: unknown; stderr?: unknown }) {
-  return result.exitCode === 255 && result.stderr === '';
+/** The whole device connection dropped while the command ran. */
+const CONNECTION_DROPPED: AndroidAdbFailureClassification = {
+  reason: 'connection_dropped',
+  hint: 'The connection to the leased device dropped while this command ran, so the command may have run. agent-device is connecting to the same device again. Wait 5 seconds, take a new snapshot, then continue from what the screen shows. Do not repeat the command before you look.',
+  retriable: true,
+};
+
+/** The `adb reverse` commands that a new connection runs again, by device endpoint. */
+export type Reverses = Map<string, readonly string[]>;
+/** The connection that the provider runs on. `link` changes when it drops. */
+type AdbConnection = Readonly<{ link: object; reverses: Reverses }>;
+
+/** Keeps the record equal to what a successful `adb reverse` command left on the device. */
+function recordReverse(command: readonly string[], reverses: Reverses, dropped: boolean) {
+  const [name, ...args] = command;
+  const [device, host] = args.filter((arg) => !arg.startsWith('--'));
+  if (name !== 'reverse' || !device) return;
+  // Only `--remove` names a device endpoint alone.
+  if (!host) reverses.delete(device);
+  // The reverse ended with the connection that it was set on.
+  else if (dropped) throw new AppError('COMMAND_FAILED', 'The device connection dropped.');
+  else reverses.set(device, command);
+}
+
+/** The transport failure behind a failed command, which adb's own output does not name. */
+function transportFailure(
+  [name = '']: readonly string[],
+  outcome: { exitCode?: unknown; stderr?: unknown },
+  dropped: boolean,
+) {
+  if (dropped) return CONNECTION_DROPPED;
+  const endedWithoutExitStatus = outcome.exitCode === 255 && outcome.stderr === '';
+  return DEVICE_SHELL_COMMANDS.has(name) && endedWithoutExitStatus ? STREAM_CLOSED : undefined;
 }
 
 export function adbExecutable(env: NodeJS.ProcessEnv) {
@@ -63,6 +94,7 @@ export function createAdbProvider(
   socket: () => string,
   env: NodeJS.ProcessEnv,
   helperRoute?: AndroidAdbRoute,
+  connection?: AdbConnection,
 ): AndroidAdbProvider {
   const adb = adbExecutable(env);
   const childEnv = adbEnvironment(env);
@@ -85,15 +117,20 @@ export function createAdbProvider(
       const { argv, command } = route(args, options?.serverPort);
       const run = () => runCmd(adb, argv, { ...options, env: childEnv });
       const terminal = () => withoutCommandExecutorOverride(run);
-      const shell = DEVICE_SHELL_COMMANDS.has(command[0] ?? '');
+      const link = connection?.link;
+      const failureOf = (outcome: { exitCode?: unknown; stderr?: unknown }) =>
+        transportFailure(command, outcome, connection?.link !== link);
       try {
         const result = await withCommandHost(scope, terminal);
-        return shell && endedWithoutExitStatus(result)
-          ? { ...result, failure: STREAM_CLOSED }
-          : result;
+        if (result.exitCode === 0) {
+          if (connection) recordReverse(command, connection.reverses, connection.link !== link);
+          return result;
+        }
+        const failure = failureOf(result);
+        return failure ? { ...result, failure } : result;
       } catch (error) {
-        if (shell && error instanceof AppError && endedWithoutExitStatus(error.details ?? {}))
-          throw attachAdbFailureHint(error, STREAM_CLOSED);
+        const failure = failureOf((error instanceof AppError && error.details) || {});
+        if (failure) throw attachAdbFailureHint(error, failure);
         if (isCommandTimeoutError(error) && command[0] === 'install') {
           error.details = {
             ...error.details,

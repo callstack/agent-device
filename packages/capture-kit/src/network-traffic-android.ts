@@ -8,8 +8,12 @@ export function enrichNetworkEntryFromAndroidLines(
   result: NetworkEntry,
   lines: readonly string[],
   lineIndex: number,
+  readUrl: (line: string) => string | undefined,
 ): void {
-  const nearby = collectNearbyLines(lines, lineIndex, NEARBY_LINE_RADIUS);
+  const nearby = collectNearbyLines(lines, lineIndex, NEARBY_LINE_RADIUS).filter((line) => {
+    const url = readUrl(line);
+    return url === undefined || url === result.url;
+  });
   const packetId =
     result.packetId ??
     nearby

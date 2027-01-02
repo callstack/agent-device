@@ -33,6 +33,7 @@ const unavailableDeploymentOperationFacts = Object.freeze({
   deployMaterializedApp: unavailable,
   sendPushNotification: unavailable,
   pullAppGroupFile: unavailable,
+  addMedia: unavailable,
   uninstallApp: unavailable,
 });
 

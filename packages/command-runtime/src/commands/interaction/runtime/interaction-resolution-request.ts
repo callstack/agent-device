@@ -30,6 +30,8 @@ export type ResolveInteractionTargetParams = {
    * the element they resolved.
    */
   pipeline: ActingPipelinePolicy;
+  /** A tap, unlike a hold, goes to the switch inside a SwiftUI Toggle. */
+  tap?: boolean;
   /**
    * `--verify` (#1047): also capture the pre-action node set for a `point` target
    * so `changedFromBefore` evidence has a baseline. Ref/selector targets already

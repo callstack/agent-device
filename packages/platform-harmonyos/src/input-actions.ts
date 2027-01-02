@@ -6,13 +6,19 @@ import {
   buildScrollGesturePlan,
 } from '@agent-device/contracts/scroll-gesture';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { AppError } from '@agent-device/kernel/errors';
+import type { ShellWord } from '@agent-device/kernel/device-shell';
+import {
+  AppError,
+  createRequestCanceledError,
+  discloseDispatchAfterSteps,
+} from '@agent-device/kernel/errors';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { HarmonyHdcRunner } from './hdc.ts';
 import { invalidateHarmonyGestureViewport, readHarmonyGestureViewport } from './snapshot.ts';
 
 const DEFAULT_SCROLL_VELOCITY_PX_PER_SECOND = 300;
+const KEYCODE_ENTER = 2054;
 
 export async function pressHarmony(
   hdc: HarmonyHdcRunner,
@@ -45,14 +51,43 @@ export async function longPressHarmony(
   await hdc.runShell(device, ['uitest', 'uiInput', 'longClick', x, y]);
 }
 
+async function sendPacedHarmonyText(
+  hdc: HarmonyHdcRunner,
+  device: DeviceInfo,
+  firstCommand: readonly ShellWord[],
+  text: string,
+  delayMs: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const [first = '', ...rest] = delayMs > 0 ? Array.from(text) : [text];
+  let dispatchedSteps = 0;
+  try {
+    await hdc.runShell(device, [...firstCommand, first], { signal });
+    dispatchedSteps += 1;
+    for (const char of rest) {
+      await sleep(delayMs, undefined, { signal });
+      await hdc.runShell(device, ['uitest', 'uiInput', 'text', char], { signal });
+      dispatchedSteps += 1;
+    }
+  } catch (error) {
+    const failure =
+      !(error instanceof AppError) && signal?.aborted
+        ? signal.reason instanceof AppError
+          ? signal.reason
+          : createRequestCanceledError(undefined, error)
+        : error;
+    throw discloseDispatchAfterSteps(failure, dispatchedSteps);
+  }
+}
+
 export async function typeHarmony(
   hdc: HarmonyHdcRunner,
   device: DeviceInfo,
   text: string,
   delayMs = 0,
+  signal?: AbortSignal,
 ): Promise<void> {
-  await hdc.runShell(device, ['uitest', 'uiInput', 'text', text]);
-  if (delayMs > 0) await sleep(delayMs);
+  await sendPacedHarmonyText(hdc, device, ['uitest', 'uiInput', 'text'], text, delayMs, signal);
 }
 
 export async function fillHarmony(
@@ -62,11 +97,18 @@ export async function fillHarmony(
   y: number,
   text: string,
   delayMs = 0,
+  signal?: AbortSignal,
 ): Promise<void> {
   // `inputText` focuses the exact point before writing. It is the supported API 24
   // path and avoids relying on desktop-only Ctrl+A key aliases.
-  await hdc.runShell(device, ['uitest', 'uiInput', 'inputText', x, y, text]);
-  if (delayMs > 0) await sleep(delayMs);
+  await sendPacedHarmonyText(
+    hdc,
+    device,
+    ['uitest', 'uiInput', 'inputText', x, y],
+    text,
+    delayMs,
+    signal,
+  );
 }
 
 export async function scrollHarmony(
@@ -163,7 +205,7 @@ export async function pressHarmonyKeyboardKey(
     await backHarmony(hdc, device);
     return;
   }
-  await hdc.runShell(device, ['uitest', 'uiInput', 'keyEvent', key]);
+  await hdc.runShell(device, ['uitest', 'uiInput', 'keyEvent', KEYCODE_ENTER]);
 }
 
 export async function setHarmonyOrientation(

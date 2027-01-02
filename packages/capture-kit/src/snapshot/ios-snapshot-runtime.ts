@@ -25,6 +25,7 @@ import type {
 } from '@agent-device/contracts/interactor-types';
 import { AppError } from '@agent-device/kernel/errors';
 import { isPositiveFiniteRect, snapshotViewportSizeFrom } from '@agent-device/kernel/rect';
+import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 
 const IOS_SNAPSHOT_FACT_WARNINGS: Partial<Record<IosSnapshotFact, string>> = {
   'acquisition-depth':
@@ -168,8 +169,14 @@ function acquiredTextInputGeometry(
   acquisition: IosSnapshotAcquisitionFacts,
 ): SnapshotTextInputGeometry | undefined {
   if (!hasCompleteAcquisition(acquisition)) return undefined;
+  return collectIosTextInputGeometry(acquisition.nodes);
+}
+
+export function collectIosTextInputGeometry(
+  nodes: readonly RawSnapshotNode[],
+): SnapshotTextInputGeometry | undefined {
   const rects = [];
-  for (const node of acquisition.nodes) {
+  for (const node of nodes) {
     const input = [node.type, node.role].some((type) => {
       if (!type) return false;
       const normalized = normalizeType(type).replaceAll(/[-_ ]/g, '');

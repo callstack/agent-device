@@ -57,33 +57,45 @@ extension RunnerTests {
       identifier: snapshot.identifier,
       label: snapshot.label,
       frame: snapshot.frame,
+      isEnabled: snapshot.isEnabled,
       children: snapshot.children.map { alertSurfaceNode($0) }
     )
   }
 
+  /// The one refusal for an alert `accept` or `dismiss` that stopped before any button was pressed.
+  /// `cause` completes `alert <action> ...`; a refusal that already carries its own message and
+  /// hint passes them through `refusal`.
+  func alertNotActivatedResponse(
+    cause: String,
+    action: String,
+    refusal: ErrorPayload? = nil
+  ) -> Response {
+    Response(ok: false, error: ErrorPayload(
+      code: RunnerWireErrorCode.alertNotActivated,
+      message: refusal?.message ?? "alert \(action) \(cause)",
+      hint: refusal?.hint ?? RunnerTests.alertNoButtonActivatedHint
+    ))
+  }
+
   func alertVerificationResponse(
     _ verification: RunnerAlertVerification,
-    action: String,
-    activated: Bool
+    action: String
   ) -> Response {
-    let code: String
-    let message: String
     switch verification {
     case .disappeared, .presentationChanged:
       return Response(ok: true, data: DataPayload(message: action == "accept" ? "accepted" : "dismissed"))
-    case .timedOut:
-      code = RunnerPassThroughErrorCode.alertDeadlineExceeded
-      message = "alert \(action) exhausted its deadline"
-    case .unconfirmed:
-      code = RunnerPassThroughErrorCode.alertConfirmationUnavailable
-      message = "alert \(action) could not read the alert presentation"
+    case .timedOut, .unconfirmed:
+      let code = verification == .timedOut
+        ? RunnerWireErrorCode.alertDeadlineExceeded
+        : RunnerWireErrorCode.alertConfirmationUnavailable
+      let message = verification == .timedOut
+        ? "alert \(action) exhausted its deadline"
+        : "alert \(action) could not read the alert presentation"
+      return Response(ok: false, error: ErrorPayload(
+        code: code,
+        message: message,
+        hint: "The button was activated once. Inspect the current alert before deciding on another action."
+      ))
     }
-    return Response(ok: false, error: ErrorPayload(
-      code: code,
-      message: message,
-      hint: activated
-        ? "The button was activated once. Inspect the current alert before deciding on another action."
-        : RunnerTests.alertNoButtonActivatedHint
-    ))
   }
 }

@@ -4,12 +4,14 @@ import type { RecordingGestureEvent } from '@agent-device/contracts/screen-recor
 
 type RecordingTelemetryEnvelope = {
   version: 1;
+  startedAt?: string;
   generatedAt: string;
   events: RecordingGestureEvent[];
 };
 
 type RecordingTelemetryState = {
   outPath: string;
+  startedAt?: number;
   gestureEvents: RecordingGestureEvent[];
   telemetryPath?: string;
 };
@@ -27,11 +29,15 @@ function normalizeRecordingTelemetryEvents(
 
 function writeRecordingTelemetry(params: {
   videoPath: string;
+  startedAt?: number;
   events: RecordingGestureEvent[];
 }): string {
   const telemetryPath = deriveRecordingTelemetryPath(params.videoPath);
   const payload: RecordingTelemetryEnvelope = {
     version: 1,
+    ...(typeof params.startedAt === 'number' && Number.isFinite(params.startedAt)
+      ? { startedAt: new Date(params.startedAt).toISOString() }
+      : {}),
     generatedAt: new Date().toISOString(),
     events: normalizeRecordingTelemetryEvents(params.events),
   };
@@ -43,6 +49,7 @@ export function persistRecordingTelemetry(params: { recording: RecordingTelemetr
   const { recording } = params;
   const telemetryPath = writeRecordingTelemetry({
     videoPath: recording.outPath,
+    ...(recording.startedAt === undefined ? {} : { startedAt: recording.startedAt }),
     events: recording.gestureEvents,
   });
   recording.telemetryPath = telemetryPath;

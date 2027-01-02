@@ -364,6 +364,7 @@ async function exportHarmonyRecording(
     if (pulled.exitCode !== 0) throw new Error('failed to retrieve HarmonyOS recording');
     const finalization = await host.screenRecording.finalize.complete({
       outputPath: snapshot.outPath,
+      startedAt: snapshot.startedAt,
       showTouches: false,
       gestureEvents: snapshot.gestureEvents,
       targetLabel: 'HarmonyOS recording',

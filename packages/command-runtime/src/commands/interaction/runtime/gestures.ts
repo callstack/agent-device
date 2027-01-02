@@ -31,6 +31,7 @@ import {
   type SettlePostActionObservationOptions,
 } from './post-action-observation.ts';
 import {
+  aimedPoint,
   assertSupportedInteractionSurface,
   resolveInteractionTarget,
   type InteractionRequestTarget,
@@ -169,7 +170,7 @@ export const hoverCommand: RuntimeCommand<HoverCommandOptions, HoverCommandResul
   if (!runtime.backend.hover) {
     throw new AppError('UNSUPPORTED_OPERATION', 'hover is not supported by this backend');
   }
-  const point = requireResolvedPoint(resolved);
+  const point = aimedPoint(runtime.backend.hoverTarget, resolved, requireResolvedPoint(resolved));
   const backendResult = await runtime.backend.hover(toBackendContext(runtime, options), point);
   const formattedBackendResult = toBackendResult(backendResult);
   return await applyPostActionObservation(

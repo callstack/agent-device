@@ -374,6 +374,7 @@ async function runWebSmoke(context: WebSmokeContext): Promise<void> {
     await assertWebNetwork(context);
     await assertReadAndVisibility(context);
     await assertWebControls(context);
+    await assertWebTestIdAbsence(context);
     await assertWebInteractions(context);
     await assertWebScreenshot(context);
   } finally {
@@ -540,6 +541,41 @@ async function assertWebControls(context: WebSmokeContext): Promise<void> {
   ]);
 }
 
+async function assertWebTestIdAbsence(context: WebSmokeContext): Promise<void> {
+  const ids = ['toast', 'loading-spinner'];
+  for (const id of ids) {
+    const check = await runStep(
+      context,
+      'find ' + id,
+      ['is', 'absent', 'id=' + id, ...context.common],
+      1,
+    );
+    assert.equal(check.json?.error?.details?.observation, 'present');
+    const wait = await runStep(
+      context,
+      'wait for ' + id,
+      ['wait', 'absent', 'id=' + id, '1000', ...context.common],
+      1,
+    );
+    assert.equal(wait.json?.error?.details?.reason, 'wait_target_present');
+  }
+  await runStep(context, 'dismiss notifications', [
+    'click',
+    'label="Ready marker"',
+    ...context.common,
+  ]);
+  for (const id of ids) {
+    await runStep(context, 'check removed ' + id, ['is', 'absent', 'id=' + id, ...context.common]);
+    await runStep(context, 'wait for removed ' + id, [
+      'wait',
+      'absent',
+      'id=' + id,
+      '1000',
+      ...context.common,
+    ]);
+  }
+}
+
 async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
   await runStep(context, 'click submit', ['click', 'label="Submit order"', ...context.common]);
   await runStep(context, 'wait for click result', [
@@ -562,6 +598,34 @@ async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
     '5000',
     ...context.common,
   ]);
+  await runStep(context, 'type into the field below the viewport', [
+    'find',
+    'label',
+    'City',
+    'type',
+    'Paris',
+    ...context.common,
+  ]);
+  await runStep(context, 'click the button below the viewport', [
+    'click',
+    'label="Deep button"',
+    ...context.common,
+  ]);
+  await runStep(context, 'wait for the deep click', [
+    'wait',
+    'text',
+    'Clicked deep',
+    '5000',
+    ...context.common,
+  ]);
+  const snapshot = await runStep(context, 'check both fields', [
+    'snapshot',
+    '-i',
+    ...context.common,
+  ]);
+  const labels = readSnapshotLabels(snapshot.json);
+  assert.ok(labels.includes('City Paris'), `snapshot labels: ${labels.join(', ')}`);
+  assert.ok(labels.includes('Email qa@example.test'), `snapshot labels: ${labels.join(', ')}`);
 }
 
 async function assertWebScreenshot(context: WebSmokeContext): Promise<void> {
@@ -827,8 +891,21 @@ function fixtureHtml(): string {
       <button id=":r0:" data-testid="reply-alpha" onclick="this.textContent='Sent to Alpha'">Reply</button>
       <button id=":r1:" data-testid="reply-beta" onclick="this.textContent='Sent to Beta'">Reply</button>
       <p id="status" role="status" aria-live="polite">Idle</p>
+      <section id="notifications">
+        <div role="status" data-testid="toast">Saved</div>
+        <div data-testid="loading-spinner"></div>
+      </section>
+      <input id="city" aria-label="City" autocomplete="off" style="margin-top: 200vh" />
+      <button
+        type="button"
+        style="margin-top: 200vh"
+        onclick="document.querySelector('#status').textContent = 'Clicked deep'"
+      >
+        Deep button
+      </button>
     </main>
     <script>
+      document.querySelector('#ready').onclick = () => document.querySelector('#notifications').remove();
       const email = document.querySelector('#email');
       const status = document.querySelector('#status');
       const submit = document.querySelector('#submit');
@@ -839,6 +916,10 @@ function fixtureHtml(): string {
       email.addEventListener('input', () => {
         email.setAttribute('aria-label', 'Email ' + email.value);
         status.textContent = 'Email: ' + email.value;
+      });
+      const city = document.querySelector('#city');
+      city.addEventListener('input', () => {
+        city.setAttribute('aria-label', 'City ' + city.value);
       });
     </script>
   </body>

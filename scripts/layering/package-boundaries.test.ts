@@ -499,6 +499,7 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/ios-snapshot-planning',
     '@agent-device/capture-kit/ios-snapshot-runtime',
     '@agent-device/capture-kit/ios-snapshot-tree',
+    '@agent-device/capture-kit/media-file',
     '@agent-device/capture-kit/mobile-snapshot-semantics',
     '@agent-device/capture-kit/network-redaction',
     '@agent-device/capture-kit/observe-until',
@@ -566,7 +567,6 @@ test('the real tree parses, declares, and passes R11', () => {
     '@agent-device/capture-kit/snapshot-state-fixtures',
     '@agent-device/capture-kit/snapshot-timeout-policy',
     '@agent-device/capture-kit/snapshot-visibility',
-    '@agent-device/capture-kit/text-surface',
     '@agent-device/capture-kit/touch-reference-frame',
   ]);
 
