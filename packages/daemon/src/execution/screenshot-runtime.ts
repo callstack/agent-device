@@ -140,7 +140,7 @@ export async function captureScreenshotArtifact(
     dispatchContext: DaemonCommandContext;
     captureScreenshot: BoundScreenshotRuntime['captureScreenshot'];
     crop?: ScreenshotCropBinding;
-    overlay?: ScreenshotOverlayRun;
+    displayRun?: ScreenshotDisplayRun;
   }>,
 ): Promise<CapturedScreenshot> {
   const { session, sessionName, outPath, dispatchContext } = params;
@@ -236,9 +236,9 @@ async function executeScreenshot(
         })
       : undefined;
   try {
-    const overlay: ScreenshotOverlayRun = {};
+    const displayRun: ScreenshotDisplayRun = { overlayRefs: flags?.overlayRefs };
     const captured = await captureScreenshotArtifact({
-      overlay: flags?.overlayRefs ? overlay : undefined,
+      displayRun,
       createCommandSurface: params.createCommandSurface,
       session,
       sessionName: params.sessionName,
@@ -256,14 +256,14 @@ async function executeScreenshot(
         cropOn: params.cropOn,
         captureSnapshot: runtime.captureSnapshot,
         screenshotPath: captured.path,
-        display: overlay.display,
+        display: displayRun.display,
         logPath: params.logPath,
         dispatchContext: params.dispatchContext,
       })),
       ...(await readScreenshotResultMetadata({
         device: session.device,
         path: captured.path,
-        requestedPixelDensity: flags?.screenshotPixelDensity,
+        requestedPixelDensity: displayRun.pixelDensity ?? flags?.screenshotPixelDensity,
         scale: flags?.screenshotScale,
       })),
     };
@@ -280,7 +280,11 @@ async function executeScreenshot(
   }
 }
 
-type ScreenshotOverlayRun = { display?: OverlayDisplay };
+type ScreenshotDisplayRun = {
+  overlayRefs?: boolean;
+  pixelDensity?: number;
+  display?: OverlayDisplay;
+};
 
 function screenshotProducerTenant(req: DaemonRequest, session: SessionState): string | undefined {
   const scope = session.sessionScope;
@@ -458,7 +462,7 @@ function createBoundScreenshotBackend(
     dispatchContext: DaemonCommandContext;
     captureScreenshot: BoundScreenshotRuntime['captureScreenshot'];
     crop?: ScreenshotCropBinding;
-    overlay?: ScreenshotOverlayRun;
+    displayRun?: ScreenshotDisplayRun;
   }>,
 ): AgentDeviceBackend {
   const { session, dispatchContext, captureScreenshot, crop } = params;
@@ -505,9 +509,10 @@ function createBoundScreenshotBackend(
       }
       const metadata = readScreenshotCaptureFacts(facts);
       const density = facts.simulatorPixelsPerPoint;
-      if (params.overlay && density) {
+      if (params.displayRun) params.displayRun.pixelDensity = density;
+      if (params.displayRun?.overlayRefs && density) {
         const { width, height } = await readPngSize(outPath);
-        params.overlay.display = { width: width / density, height: height / density };
+        params.displayRun.display = { width: width / density, height: height / density };
       }
       return Object.keys(metadata).length ? metadata : undefined;
     },

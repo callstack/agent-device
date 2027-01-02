@@ -987,6 +987,13 @@ test.each([
     });
     const result = await executeResult(resolved, session, req, req.flags);
     expect(result).toMatchObject({ width: imageWidth, height: imageHeight });
+    if (density >= 1) {
+      expect(result).toMatchObject({
+        pixelDensity: density,
+        logicalWidth: 466,
+        logicalHeight: 678,
+      });
+    }
     expect(result.overlayRefs).toContainEqual(
       expect.objectContaining({ rect, overlayRect: { x, y, width, height } }),
     );
