@@ -40,7 +40,7 @@ screenshot "./artifacts/checkout"
     expect(result.warnings).toEqual([
       {
         line: 5,
-        action: 'fill id="email" ada@example.com',
+        action: 'fill id="email"',
         message:
           'fill exports as tapOn + inputText; Maestro may append text instead of replacing existing field contents',
       },
@@ -79,6 +79,45 @@ fill id="city" "New York" --delay-ms 90
         message: 'Maestro export cannot preserve fill --delay-ms 90',
       },
     ]);
+  });
+
+  test.each([
+    ['fill id="password" "hunter2"', 'fill id="password"'],
+    ['fill Password "hunter2"', 'fill Password'],
+    ['fill 10 20 "hunter2"', 'fill 10 20'],
+  ])('keeps the target of %s but not its text in the warning', (step, action) => {
+    const result = exportReplayScriptToMaestro(`${step}\ntype "hunter2" --delay-ms 50\n`);
+
+    expect(result.yaml.match(/hunter2/g)).toHaveLength(2);
+    expect(result.warnings.map((warning) => [warning.line, warning.action])).toEqual([
+      [1, action],
+      [2, 'type --delay-ms 50'],
+    ]);
+    expect(JSON.stringify(result.warnings)).not.toContain('hunter2');
+  });
+
+  test.each([
+    ['fill @e3 "hunter2"', 'fill @e3'],
+    ['fill @e3 "Password" "hunter2"', 'fill @e3'],
+    ['fill visible=maybe "hunter2"', 'fill visible=maybe'],
+    ['fill "" "hunter2"', 'fill'],
+    ['fill "hunter2"', 'fill'],
+    ['fill id="password"', 'fill id="password"'],
+    ['find text "Password" fill "hunter2"', 'find text Password fill'],
+    ['find "Password" type "hunter2"', 'find Password type'],
+  ])('keeps the target of %s but not its text in the error', (step, action) => {
+    let failure: unknown;
+    try {
+      exportReplayScriptToMaestro(step);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(AppError);
+    const { message, details } = failure as AppError;
+    expect(message).toContain(`line 1 (${action}): `);
+    expect(details).toEqual({ unsupported: [expect.objectContaining({ line: 1, action })] });
+    expect(JSON.stringify({ message, details })).not.toContain('hunter2');
   });
 
   test('adds no timing warning for a zero delay or an empty fill', () => {

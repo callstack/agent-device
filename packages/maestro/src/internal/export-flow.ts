@@ -1,7 +1,7 @@
 import type { SessionAction } from '@agent-device/contracts/session';
 import { GESTURE_FLING_DURATION_MS } from '@agent-device/gestures/gesture-plan';
 import { AppError } from '@agent-device/kernel/errors';
-import { selectorContainsKey } from '@agent-device/selectors';
+import { isSelectorToken, selectorContainsKey, splitFindLocator } from '@agent-device/selectors';
 import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
 import type {
@@ -252,13 +252,14 @@ function convertFillAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
-  const [target, second] = action.positionals;
-  const isPoint = [target, second].every((value) => isNumber(value) && value.trim() !== '');
-  const text = isPoint ? action.positionals[2] : second;
+  const {
+    target: [target, y],
+    text,
+  } = splitFillPositionals(action.positionals);
   if (!target || text === undefined) {
     return { kind: 'unsupported', message: 'fill requires a target and text' };
   }
-  const tapTarget = readTapTarget(target, isPoint ? second : undefined, resolveSelector);
+  const tapTarget = readTapTarget(target, y, resolveSelector);
   if (!tapTarget) return { kind: 'unsupported', message: 'fill target is not Maestro-compatible' };
   if (text.length === 0) {
     // The clear request (#2063): `inputText: ""` types nothing in Maestro, so the recorded
@@ -283,6 +284,11 @@ function convertFillAction(
       ...readIgnoredTypingDelayWarnings(action),
     ],
   };
+}
+
+function splitFillPositionals(positionals: string[]): { target: string[]; text?: string } {
+  const targetLength = isNumber(positionals[0]) && isNumber(positionals[1]) ? 2 : 1;
+  return { target: positionals.slice(0, targetLength), text: positionals[targetLength] };
 }
 
 function convertTypeAction(action: SessionAction): ConvertedAction {
@@ -587,7 +593,27 @@ function formatUnsupportedList(entries: MaestroExportWarning[]): string {
 }
 
 function formatActionForMessage(action: SessionAction): string {
-  return [action.command, ...action.positionals].join(' ').trim();
+  return [action.command, ...readPositionalsWithoutTypedText(action)].join(' ').trim();
+}
+
+/** Typed text can be a password or a one-time code, so no export diagnostic may contain it. */
+function readPositionalsWithoutTypedText({ command, positionals }: SessionAction): string[] {
+  if (command === 'type') return [];
+  if (command === 'fill') {
+    const { target, text } = splitFillPositionals(positionals);
+    const [first = ''] = target;
+    // A lone value that is no target is the text of a fill whose target is missing.
+    const isTarget =
+      text !== undefined || target.length === 2 || first.startsWith('@') || isSelectorToken(first);
+    return isTarget ? target : [];
+  }
+  if (command === 'find') {
+    const actionIndex = splitFindLocator(positionals).queryIndex + 1;
+    const findAction = positionals[actionIndex]?.toLowerCase();
+    if (findAction === 'fill' || findAction === 'type')
+      return positionals.slice(0, actionIndex + 1);
+  }
+  return positionals;
 }
 
 function isNumber(value: string | undefined): value is string {
