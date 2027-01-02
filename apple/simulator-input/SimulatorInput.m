@@ -60,8 +60,7 @@ typedef struct {
 static Shared shared;
 static _Atomic bool finished;
 static dispatch_semaphore_t frontDone;
-static pthread_t watchers[3];
-static size_t watcherCount;
+static dispatch_group_t watchers;
 static pid_t supervisor;  // the parent that this process started with, never signalled
 static uint64_t touchscreen;
 
@@ -185,6 +184,7 @@ static CFTypeRef createFrame(const ContactFrame *frame, CGSize screen, uint32_t 
 
 static void *watchLink(void *unused) {
   if (superviseAwaitStop(kLink, supervisor, &finished)) atomic_store(&shared.stop, true);
+  dispatch_group_leave(watchers);
   return unused;
 }
 static void onSignal(int signal) {
@@ -277,6 +277,7 @@ static void *watchApp(void *element) {
     usleep(3000);
   }
   CFRelease(element);
+  dispatch_group_leave(watchers);
   return NULL;
 }
 static void readFront(void) {
@@ -300,6 +301,7 @@ static void *watchFront(void *unused) {
     readFront();
     if (atomic_load(&shared.front) != atomic_load(&shared.expected)) break;
   }
+  dispatch_group_leave(watchers);
   return unused;
 }
 
@@ -325,14 +327,16 @@ static BOOL takeAnswer(unsigned *seen, double *asked, double *answered) {
 }
 
 static BOOL start(void *(*body)(void *), void *argument) {
-  if (watcherCount >= sizeof watchers / sizeof *watchers) return false;
+  if (!watchers) watchers = dispatch_group_create();
   pthread_attr_t attributes;
   pthread_attr_init(&attributes);
   pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
+  pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+  dispatch_group_enter(watchers);
   pthread_t thread;
   const int error = pthread_create(&thread, &attributes, body, argument);
   pthread_attr_destroy(&attributes);
-  if (!error) watchers[watcherCount++] = thread;
+  if (error) dispatch_group_leave(watchers);
   return error == 0;
 }
 
@@ -608,9 +612,9 @@ static NSData *reportLine(Outcome outcome) {
 static void stopWatchers(Outcome outcome) {
   atomic_store(&finished, true);
   if (frontDone) dispatch_semaphore_signal(frontDone);
-  // Failed senders exit after reporting. A blocked AX read must not delay that report.
-  while (!outcome.failure.reason && watcherCount) {
-    if (pthread_join(watchers[--watcherCount], NULL)) _exit(1);
+  // A stalled AX read forfeits reuse, never a confirmed lift. Failed senders already exit.
+  if (!outcome.failure.reason && dispatch_group_wait(watchers, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC))) {
+    atomic_store(&shared.stop, true);
   }
 }
 
@@ -811,7 +815,7 @@ int main(int argc, char **argv) {
           atomic_store(&finished, false);
           Outcome result = sendContact();
           NSData *line = reportLine(result);
-          // Only a confirmed lift and joined watchers permit another order.
+          // Only a confirmed lift and finished watchers permit another order.
           BOOL ready = !result.failure.reason && [result.delivery isEqual:@"complete"] && !atomic_load(&shared.stop);
           if (ready && !sendAll(kLink, "R", 1)) break;
           if (!sendAll(kLink, line.bytes, line.length) || !ready) break;

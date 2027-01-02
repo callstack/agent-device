@@ -1,10 +1,7 @@
 #import <Foundation/Foundation.h>
-// The macOS Apple Event registry already declares typeText.
-#define typeText simulatorTypeText
 #define main simulatorInputMain
 #import "SimulatorInput.m"
 #undef main
-#undef typeText
 #include <assert.h>
 
 static dispatch_semaphore_t reading, resumeRead;
@@ -75,7 +72,8 @@ int main(void) {
     }
 
     copyAttribute = failOnce;
-    watchApp((void *)CFBridgingRetain([NSObject new]));
+    assert(start(watchApp, (void *)CFBridgingRetain([NSObject new])));
+    assert(!dispatch_group_wait(watchers, DISPATCH_TIME_FOREVER));
     assert(atomic_load(&shared.failedReads) == 1 && atomic_load(&shared.answers) == 0);
     assert(atomic_load(&shared.askedAt) == -1);
 
@@ -127,20 +125,26 @@ int main(void) {
     assert([admitFront(1).reason isEqual:@"foreground-changed"]);
     atomic_store(&shared.front, 42);
 
-    frontDone = dispatch_semaphore_create(0);
-    reading = dispatch_semaphore_create(0);
-    resumeRead = dispatch_semaphore_create(0);
-    atomic_store(&finished, false);
-    atomic_store(&shared.frontAt, nowMs() - 150);
-    assert(start(watchFront, NULL));
-    dispatch_semaphore_wait(reading, DISPATCH_TIME_FOREVER);
-    Failure stale = stopReason(nowMs());
-    assert([stale.reason isEqual:@"foreground-unproven"]);
-    stopWatchers((Outcome){.delivery = @"cancelled", .failure = stale});
-    assert(watcherCount == 1 && atomic_load(&finished));
-    dispatch_semaphore_signal(resumeRead);
-    assert(!pthread_join(watchers[--watcherCount], NULL));
-    atomic_store(&shared.front, 42);
+    for (int confirmed = 0; confirmed <= 1; confirmed++) {
+      frontDone = dispatch_semaphore_create(0);
+      reading = dispatch_semaphore_create(0);
+      resumeRead = dispatch_semaphore_create(0);
+      atomic_store(&finished, false);
+      atomic_store(&shared.frontAt, nowMs() - 150);
+      assert(start(watchFront, NULL));
+      dispatch_semaphore_wait(reading, DISPATCH_TIME_FOREVER);
+      Failure stale = stopReason(nowMs());
+      assert([stale.reason isEqual:@"foreground-unproven"]);
+      Outcome outcome = confirmed ? (Outcome){.delivery = @"complete"}
+                                  : (Outcome){.delivery = @"cancelled", .failure = stale};
+      stopWatchers(outcome);
+      assert(atomic_load(&finished));
+      assert(atomic_load(&shared.stop) == confirmed);
+      dispatch_semaphore_signal(resumeRead);
+      assert(!dispatch_group_wait(watchers, DISPATCH_TIME_FOREVER));
+      atomic_store(&shared.stop, false);
+      atomic_store(&shared.front, 42);
+    }
     atomic_store(&shared.frontAt, nowMs());
     assert(!stopReason(nowMs()).reason);
     atomic_store(&shared.front, 43);
