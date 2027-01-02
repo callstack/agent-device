@@ -822,7 +822,11 @@ async function stopRegisteredSession(
   const exitedOnItsOwn = session.state.kind === 'dead';
   session.state = { kind: 'stopping' };
   if (exitedOnItsOwn) await reportSessionExitedOnItsOwn(deviceKey, session);
-  return await retireStoppingSession(deviceKey, session, options);
+  const released = await retireStoppingSession(deviceKey, session, options);
+  await (
+    await import('./orientation-lock.ts')
+  ).restore(deviceKey, options.adb ?? session.adb, options.signal ?? options.deadline);
+  return released;
 }
 
 /**
@@ -929,13 +933,15 @@ export async function closeAndroidAdbRoute(route: AndroidAdbRoute): Promise<void
     cause: 'The route owner closed it.',
     adb: androidAdbRouteTeardownTransport(route),
   });
-  forgetClosedKeys(keys);
+  await forgetClosedKeys(keys);
 }
 
-function forgetClosedKeys(keys: readonly string[]): void {
+async function forgetClosedKeys(keys: readonly string[]): Promise<void> {
+  const orientationLock = await import('./orientation-lock.ts');
   for (const deviceKey of keys) {
     operationHolds().delete(deviceKey);
     producers().delete(deviceKey);
+    orientationLock.clear(deviceKey);
     forgetAndroidSnapshotHelperRetirement(deviceKey);
     forgetAndroidAdbShellProtocolProbe(deviceKey);
   }
@@ -983,8 +989,10 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
   resetAndroidSnapshotHelperRetirements();
   resetAndroidAdbShellProtocolProbes();
   const keys = [sessions(), transitions(), routeOperations()].flatMap((map) => [...map.keys()]);
+  const clearing = import('./orientation-lock.ts').then((m) => m.clearAll());
   await retireAndroidHelperKeys([...new Set(keys)], closeAndroidHelperRouteKey, {
     cause: 'The helper sessions were reset.',
     resetEpoch,
   });
+  await clearing;
 }
