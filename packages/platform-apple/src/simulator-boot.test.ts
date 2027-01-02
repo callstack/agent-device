@@ -1,7 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
-import { hostHomeDirectory } from '@agent-device/host-kit/host-file';
+import os from 'node:os';
 import assert from 'node:assert/strict';
 import { beforeEach, test, vi } from 'vitest';
 
@@ -28,7 +28,7 @@ const mockIdentities = vi.mocked(readProcessIdentities);
 
 const BOOTED_AT = Date.UTC(2024, 0, 15, 10, 20, 30);
 const LAUNCHD = '/usr/bin/coresimd/launchd_sim';
-const DEFAULT_SET = path.join(hostHomeDirectory(), 'Library/Developer/CoreSimulator/Devices');
+const DEFAULT_SET = path.join(os.userInfo().homedir, 'Library/Developer/CoreSimulator/Devices');
 
 type IdentityRow = readonly [pid: number, facts: HostProcessIdentityFacts];
 
@@ -71,6 +71,25 @@ test('reads the boot from the launchd_sim that names this device and no other', 
     ['-x', 'launchd_sim'],
   ]);
   assert.deepEqual(mockIdentities.mock.calls, [[[4242, 7], { timeoutMs: 2_000 }]]);
+});
+
+test('the default simulator set follows the account when the daemon overrides HOME', async () => {
+  const otherHome = mkdtempForTestSync('daemon-home-');
+  const otherSet = path.join(otherHome, 'Library/Developer/CoreSimulator/Devices');
+  vi.stubEnv('HOME', otherHome);
+  vi.stubEnv('USERPROFILE', otherHome);
+  try {
+    simulatorsRun(
+      launchd(42, BOOTED_AT, IOS_SIMULATOR.id),
+      launchd(43, BOOTED_AT + 1000, IOS_SIMULATOR.id, otherSet),
+    );
+    assert.deepEqual(await observeSimulatorBootTimeMs(IOS_SIMULATOR), {
+      observed: true,
+      bootedAtMs: BOOTED_AT,
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 test('the newest boot wins when a device appears in more than one row', async () => {

@@ -50,7 +50,7 @@ async function readNewestBootMs(
 ): Promise<number | undefined> {
   const [
     { posixStartTimeMs, readProcessIdentities },
-    { hostHomeDirectory, realHostPathSync },
+    { hostAccountHomeDirectory, realHostPathSync },
     { simulatorAddressFor },
   ] = await Promise.all([
     import('@agent-device/host-kit/process'),
@@ -58,8 +58,13 @@ async function readNewestBootMs(
     import('./core/simctl.ts'),
   ]);
   const { udid, simulatorSetPath } = simulatorAddressFor(device);
-  const setPath =
-    simulatorSetPath ?? path.join(hostHomeDirectory(), 'Library/Developer/CoreSimulator/Devices');
+  // CoreSimulator keeps the default set under the account home even when the CLI overrides HOME.
+  let setPath = simulatorSetPath;
+  if (!setPath) {
+    const home = hostAccountHomeDirectory();
+    if (!home) return undefined;
+    setPath = path.join(home, 'Library/Developer/CoreSimulator/Devices');
+  }
   const identities = await readProcessIdentities(pids, { timeoutMs: BOOT_PROBE_TIMEOUT_MS });
   const nowMs = Date.now();
   const suffix = path.sep + path.join(udid, 'data/var/run/launchd_bootstrap.plist');
