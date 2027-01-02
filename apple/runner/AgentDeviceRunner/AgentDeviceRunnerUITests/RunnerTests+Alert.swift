@@ -45,7 +45,7 @@ extension RunnerTests {
   static let defaultAlertCommandTimeout: TimeInterval = 10
 
   /// One recovery sentence for every alert failure that activated nothing, so the refusal in
-  /// `handleAlert` and the unactivated `alertVerificationResponse` branches cannot drift apart.
+  /// `handleAlert` and `alertNotActivatedResponse` cannot drift apart.
   static let alertNoButtonActivatedHint =
     "No alert button was activated. Inspect the current alert before deciding on an action."
 
@@ -153,7 +153,7 @@ extension RunnerTests {
         }
         selection = try chooseAlertButton(alert, action: action, label: buttonLabel, deadline: deadline)
       } catch ModalReadFailure.deadlineExceeded {
-        return alertVerificationResponse(.timedOut, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
       } catch is AlertChangedBeforeTap {
         let refusal = alertChangedBeforeTapResponse(action: action)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
@@ -180,32 +180,32 @@ extension RunnerTests {
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
       guard Date() < deadline else {
-        return alertVerificationResponse(.timedOut, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
       }
       // A labeled selection's baseline is the acquisition snapshot's presentation — the same
       // snapshot as its button facts — so a replacement prompt that appears after acquisition is
       // measured against the original, not re-baselined onto. Every other selection reads the
       // current presentation.
       guard let original = carriedPresentation ?? captureAlertPresentation(alert.root) else {
-        return alertVerificationResponse(.unconfirmed, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "could not read the alert presentation", action: action)
       }
       let observesApplicationRoot = alert.popup == nil && alert.root.elementType == .application
       guard Date() < deadline else {
-        return alertVerificationResponse(.timedOut, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
       }
       guard waitUntilAlertButtonHittable(button, deadline: deadline) else {
-        return alertVerificationResponse(.timedOut, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
       }
       // A labeled selection taps and matches the frame its report presented: a target that moved
       // after acquisition fails the handoff instead of re-baselining the tap onto it. An
       // unlabeled selection has no report frame and reads the button's live frame.
       let buttonFrame = acquiredFrame ?? button.frame
       guard Date() < deadline else {
-        return alertVerificationResponse(.timedOut, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
       }
 #if !os(tvOS)
       guard !buttonFrame.isEmpty else {
-        return alertVerificationResponse(.unconfirmed, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "could not read the alert presentation", action: action)
       }
 #endif
       // Read last, after every wait above, so an alert that replaced the confirmation meanwhile is
@@ -216,7 +216,7 @@ extension RunnerTests {
             return alertNotLaunchConfirmationResponse()
           }
         } catch ModalReadFailure.deadlineExceeded {
-          return alertVerificationResponse(.timedOut, action: action, activated: false)
+          return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
         } catch {
           return alertUnresolvedResponse()
         }
@@ -255,16 +255,20 @@ extension RunnerTests {
         // "changed"; the deadline owns an expiry, so a spent budget is reported as the deadline it
         // is, before any dispatch.
         guard Date() < deadline else {
-          return alertVerificationResponse(.timedOut, action: action, activated: false)
+          return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
         }
         let refusal = alertChangedBeforeTapResponse(action: action)
         return launchOnly ? launchOnlyRefusal(refusal, deadline: deadline) : refusal
       }
       guard let outcome = activation else {
-        return alertVerificationResponse(.timedOut, action: action, activated: false)
+        return alertNotActivatedResponse(cause: "exhausted its deadline", action: action)
       }
       if let response = unsupportedResponse(for: outcome) {
-        return response
+        return alertNotActivatedResponse(
+          cause: "could not activate the alert button",
+          action: action,
+          refusal: response.error
+        )
       }
       while true {
         sleepFor(min(0.2, max(0, deadline.timeIntervalSinceNow)))
@@ -281,7 +285,7 @@ extension RunnerTests {
         // nothing about it. The launch accept keeps the ranked rule: the shell can show a queued
         // prompt, such as a permission prompt, in the confirmation's place once it is answered.
         let confirmed = label != nil && verification == .presentationChanged ? .unconfirmed : verification
-        return alertVerificationResponse(confirmed, action: action, activated: true)
+        return alertVerificationResponse(confirmed, action: action)
       }
     }
 
@@ -799,7 +803,7 @@ extension RunnerTests {
   // hittable, and a starved host delays the app's layout and hit-testing further. This
   // activation is not repeated, so a tap issued into that window is dropped, the
   // presentation never changes, and the whole budget rides an unchanged alert to
-  // `ALERT_DEADLINE_EXCEEDED` with no button ever activated. Spend the deadline waiting
+  // `ALERT_NOT_ACTIVATED` with no button ever activated. Spend the deadline waiting
   // for a fresh hittable read instead of spending it on a dropped tap. The hittable read
   // is itself a synchronous query a starved host can complete past the deadline, so a read
   // that lands late forfeits rather than buys back the one activation.

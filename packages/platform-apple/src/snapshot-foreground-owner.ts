@@ -8,7 +8,10 @@ import {
 } from '@agent-device/contracts/snapshot-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { simulatorAddressFor } from './core/simctl.ts';
-import { hasSimulatorBridge } from './snapshot-observability.ts';
+import {
+  FOREGROUND_OWNER_REGISTRATION_WINDOW_MS,
+  hasSimulatorBridge,
+} from './snapshot-observability.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import type { SimulatorSnapshotTargetResolver } from './snapshot-target.ts';
 
@@ -19,12 +22,6 @@ type ForegroundOwnerCaptureDeps = Readonly<{
   router: Pick<SnapshotRouter, 'capture'>;
 }>;
 
-/**
- * A bridge that has just started reports no primary app until accessibility automation registers,
- * which takes a moment. Home and every app still name an owner, so only an empty answer is retried,
- * for a bounded window; any other failure refuses at once.
- */
-const FOREGROUND_OWNER_REGISTRATION_WINDOW_MS = 3_000;
 const FOREGROUND_OWNER_POLL_MS = 100;
 
 /**

@@ -565,10 +565,11 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
   {
     check: 'runner-error-codes',
     rule: 'own:runner-error-codes',
-    detail: 'the Swift runner error-code enums are generated from runner-contract.ts',
+    detail: 'the Swift runner error-code enums are generated from runner-error-codes.ts',
     owns: (file) =>
       file === 'apple/runner/AgentDeviceRunner/AgentDeviceRunnerUITests/RunnerErrorCodes.swift' ||
       file === 'packages/apple-runner/src/runner-contract.ts' ||
+      file === 'packages/apple-runner/src/runner-error-codes.ts' ||
       file === 'scripts/generate-runner-error-codes.ts',
   },
   // The platform builds compile the checkout. Users compile the packaged runner.

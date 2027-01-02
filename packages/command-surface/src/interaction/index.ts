@@ -78,9 +78,11 @@ const interactionEvidenceSchema: JsonSchema = objectSchema(
     foregroundApp: stringSchema('Foreground app bundle id or name, when the capture carries it.'),
     nodeCount: numberSchema('Node count in the post-action interactive-only capture.'),
     interactiveNodeCount: numberSchema('Subset of nodeCount the platform reports as hittable.'),
-    digest: stringSchema('Order-independent digest of the post-action node multiset.'),
+    digest: stringSchema(
+      'Order-independent digest of post-action node types, labels and identifiers.',
+    ),
     changedFromBefore: booleanSchema(
-      'Whether the post-action digest differs from the pre-action capture digest. false is evidence, not failure. Absent when no pre-action baseline was captured, so no comparison is claimed. With surfaceChange present, no digest comparison is made: it reports that surface transition.',
+      'True on a surface transition. On the same surface, compares the digest, control states (checked, selected, enabled) and values outside text fields. False means no change was observed. Omitted without a baseline.',
     ),
     surfaceChange: postActionSurfaceChangeSchema,
   },
@@ -665,7 +667,7 @@ const scrollCommandFacet = defineCommandFacet({
     summary: 'Scroll in a direction or to an edge',
     searchHint: 'swipe list reload',
     cliDetail:
-      'scroll refresh is pull-to-refresh: one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one. It refuses with reason scroll_refresh_not_at_top when content is hidden above, so run scroll top first. On touch platforms, a directional scroll moves its start out of the outer 20% of its axis, where bottom bars sit, when the edge padding and the container leave room; when an up or down scroll then moves nothing from a start on an element over the list, scroll_no_progress names that element. A caller that verifies the screen by polling can add --no-post-gesture-stabilization. The scroll then returns right after its gesture, with no movement field and no scroll_no_progress refusal, and the next read skips the stabilization wait. With --settle the settle observation already reports the outcome, and the option removes the same wait from its first capture. On watchOS, scroll turns the Digital Crown: up and down only, and the amount is a fraction of the screen height. Use swipe for horizontal pages.',
+      'scroll refresh is pull-to-refresh: one slow pull down. On Android and iOS, it starts inside the scroll container when the current snapshot identifies one. It refuses with reason scroll_refresh_not_at_top when content is hidden above, so run scroll top first. On touch platforms, a directional scroll moves its start out of the outer 20% of its axis, where bottom bars sit, when the edge padding and the container leave room; when an up or down scroll then moves nothing from a start on an element over the list, scroll_no_progress names that element. A caller that verifies the screen by polling can add --no-post-gesture-stabilization. The scroll then returns right after its gesture, with no movement field and no scroll_no_progress refusal, and the next read skips the stabilization wait. With --settle the settle observation already reports the outcome, and on iOS the option removes the same wait from its first capture. On watchOS, scroll turns the Digital Crown: up and down only, and the amount is a fraction of the screen height. Use swipe for horizontal pages.',
   },
   metadata: metadata('scroll'),
   run: (client, input) => client.interactions.scroll(input as ScrollOptions),

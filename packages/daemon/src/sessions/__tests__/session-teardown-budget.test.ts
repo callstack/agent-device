@@ -6,7 +6,7 @@ import { createLiveTestHostEnvironment, mkdtempForTestSync } from '@agent-device
 import { makeAndroidSession } from '../../__tests__/support/session-factories.ts';
 import { SessionStore } from '../../core/session-store.ts';
 import {
-  DAEMON_SESSION_TEARDOWN_TIMEOUT_MS,
+  LONGEST_SESSION_TEARDOWN_MS,
   resolveDaemonSessionTeardownTimeoutMs,
   SCREEN_RECORDING_SESSION_TEARDOWN_BUDGET_MS,
   WEB_BROWSER_SESSION_TEARDOWN_BUDGET_MS,
@@ -59,11 +59,7 @@ test('the grace a client gives a closing daemon covers the largest teardown the 
     5_000 + // platform owner shutdown
     5_000 + // plugin close
     1_000; // PNG worker release
-  const largestSessionMs =
-    DAEMON_SESSION_TEARDOWN_TIMEOUT_MS +
-    SCREEN_RECORDING_SESSION_TEARDOWN_BUDGET_MS +
-    WEB_BROWSER_SESSION_TEARDOWN_BUDGET_MS;
 
   // If a teardown budget grows past the grace, a client kills a daemon that is closing cleanly.
-  expect(fixedStepsMs + largestSessionMs).toBeLessThanOrEqual(DAEMON_TEARDOWN_GRACE_MS);
+  expect(fixedStepsMs + LONGEST_SESSION_TEARDOWN_MS).toBeLessThanOrEqual(DAEMON_TEARDOWN_GRACE_MS);
 });

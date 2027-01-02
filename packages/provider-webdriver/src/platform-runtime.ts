@@ -120,7 +120,7 @@ const pushUnavailable = unavailableFact(
 );
 const mediaUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
-  'Adding a photo to the gallery is unavailable for WebDriver provider-owned devices.',
+  'Adding a photo or video to the gallery is unavailable for WebDriver provider-owned devices.',
 );
 const inactiveSession = webDriverInactiveSession;
 const snapshotUnavailable = unavailableFact(

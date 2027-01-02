@@ -8,7 +8,10 @@
  * function-scoped imports so the entry evaluates only what a host-bound operation needs.
  */
 
-export { RUNNER_STARTUP_TIMEOUT_MS } from './runner-startup-transport.ts';
+export {
+  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
+  RUNNER_STARTUP_TIMEOUT_MS,
+} from './runner-startup-transport.ts';
 export { listUsbmuxDeviceUdids } from './runner-usbmux.ts';
 export async function createLaunchedAppleRunnerProvider(
   ...args: Parameters<
@@ -36,7 +39,6 @@ export {
   mintRunnerToken,
   RUNNER_ERROR_CODES,
   RUNNER_PASS_THROUGH_CODES,
-  RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
   SCROLL_KEYBOARD_OCCLUDES_SURFACE_RUNNER_CODE,
   buildRunnerSequenceCommand,
   parseRunnerSequenceResult,
@@ -45,8 +47,10 @@ export {
   type RunnerSnapshotBridgeRequest,
 } from './runner-contract.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
-export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';
-export { isRunnerNativeAuditUnavailableError } from './runner-contract.ts';
+export {
+  isRunnerMainThreadTimeoutError,
+  isRunnerNativeAuditUnavailableError,
+} from './runner-error-classification.ts';
 export { resolveSelectedDeveloperDir } from './runner-toolchain-identity.ts';
 export {
   hasScopedAppleRunnerProvider,

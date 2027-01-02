@@ -601,6 +601,8 @@ struct DataPayload: Codable {
   /// The alert a recorded `accept` or `dismiss` choice refusal saw, as its live reply carried it.
   var lifecycleErrorAlertTitle: String?
   var lifecycleErrorAlertButtons: [String]?
+  /// The field value a recorded `TEXT_ENTRY_MISMATCH` read back, as its live reply carried it.
+  var lifecycleErrorActual: String?
   var visible: Bool?
   var wasVisible: Bool?
   var dismissed: Bool?
@@ -866,6 +868,9 @@ struct ErrorPayload: Codable {
   /// new navigation bar title: that title before the tap and after it.
   var barTitleBefore: String? = nil
   var barTitleAfter: String? = nil
+  /// Only on an iOS replacement `TEXT_ENTRY_MISMATCH` for a readable, unambiguous field: the
+  /// settled read-back value. Absent when the field is unreadable or shows its placeholder string.
+  var actual: String? = nil
   private enum CodingKeys: String, CodingKey {
     case code
     case message
@@ -875,6 +880,7 @@ struct ErrorPayload: Codable {
     case alertButtons
     case barTitleBefore
     case barTitleAfter
+    case actual
   }
 
   static func targetAppUnavailable(bundleId: String?) -> ErrorPayload {

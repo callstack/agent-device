@@ -35,7 +35,7 @@ test('reloadMetro falls back to /message websocket when /reload times out', asyn
       body: '',
       transport: 'message-socket',
     });
-    assert.deepEqual(upgradePaths, ['/message']);
+    assert.deepEqual(upgradePaths, ['/message', '/message']);
     assert.deepEqual(
       receivedMessages.map((message) => JSON.parse(message)),
       [{ version: 2, method: 'reload' }],
@@ -74,7 +74,7 @@ test('reloadMetro names the /reload timeout when /reload times out and /message 
         return true;
       },
     );
-    assert.deepEqual(upgradePaths, ['/message']);
+    assert.deepEqual(upgradePaths, ['/message', '/message']);
   } finally {
     await close();
   }
@@ -112,7 +112,8 @@ test('reloadMetro does not fall back to /message on a refused connection', async
         return true;
       },
     );
-    assert.equal(webSocketAttempts, 0);
+    // The one attempt asks for connected apps; the reload itself never uses the socket.
+    assert.equal(webSocketAttempts, 1);
     assert.ok(Date.now() - startedAt < 1_000);
   } finally {
     vi.unstubAllGlobals();

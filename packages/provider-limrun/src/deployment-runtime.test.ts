@@ -59,7 +59,7 @@ test.each([
     device,
     new AbortController().signal,
   );
-  const photo = { path: '/tmp/photo.jpg', name: 'photo', extension: 'jpg' } as const;
+  const photo = { path: '/tmp/photo.jpg', name: 'photo', kind: 'photo', extension: 'jpg' } as const;
   await expect(operations.addMedia!(photo)).resolves.toEqual({ fileName: 'photo.jpg' });
   expect(addMedia).toHaveBeenCalledExactlyOnceWith(photo);
 });

@@ -1,7 +1,7 @@
 import { buildCoordinateTapTextInputEvidence } from './coordinate-tap-text-input-evidence.ts';
 import type { DaemonResponse } from '@agent-device/kernel/contracts';
 import { bindInteractionSession } from './interaction-session.ts';
-import { isHandheldAppleDevice, publicPlatformString } from '@agent-device/kernel/device';
+import { publicPlatformString } from '@agent-device/kernel/device';
 import { AppError as KernelAppError } from '@agent-device/kernel/errors';
 import type {
   AgentDeviceBackend,
@@ -172,7 +172,8 @@ function readOffscreenTargetRescue(
 /**
  * The pre-dispatch touch receiver read over the same conditional live read as the rescue above,
  * installed under the same admission and only for an iPhone or iPad. Only the local Apple owner on
- * iOS-family leaves declares the read, so no other platform or provider-owned device holds the hook.
+ * handheld iOS/iPadOS leaves declares `readTouchReceiver`, so no other platform, watchOS/tvOS/visionOS,
+ * or provider-owned device holds the hook.
  */
 function readTouchReceiverProbe(
   params: InteractionRouteInput & {
@@ -181,14 +182,15 @@ function readTouchReceiverProbe(
   },
   session: Parameters<typeof probeIosTouchReceiver>[0]['session'],
 ): InteractionRuntimeInput['probeTouchReceiver'] {
-  const querySelector = params.touchExecutor?.querySelector ?? params.gestures?.querySelector;
-  if (!querySelector || !isHandheldAppleDevice(session.device)) return undefined;
+  const readTouchReceiver =
+    params.touchExecutor?.readTouchReceiver ?? params.gestures?.readTouchReceiver;
+  if (!readTouchReceiver) return undefined;
   return async (target, signal) =>
     await probeIosTouchReceiver({
       session,
       target,
       signal,
-      querySelector,
+      readTouchReceiver,
       execution: runtimeExecutionFromContext(
         sessionContextWithSurface(params.contextFromFlags, params.req.flags, session),
       ),

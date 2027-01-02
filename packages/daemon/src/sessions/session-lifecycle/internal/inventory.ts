@@ -362,7 +362,7 @@ function ownerRefusesSessionAppState(
   const required: readonly RuntimeOperationKey<PlatformRuntimeOperations>[] = appStateUse.required;
   const unavailable = required
     .map((operation) => facts.operations[operation])
-    .find((fact) => !fact.available);
+    .find((fact) => fact !== undefined && !fact.available);
   return unavailable?.available === false && ownerHoldsNoLiveSession(unavailable.reason);
 }
 

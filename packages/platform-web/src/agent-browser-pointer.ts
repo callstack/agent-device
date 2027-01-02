@@ -16,6 +16,19 @@ export function isBatchEntry(value: unknown): value is AgentBrowserBatchEntry {
   return isJsonObject(value) && typeof value.success === 'boolean';
 }
 
+/** The echo as the backend printed it, which for these commands is exactly the array that was sent. */
+export function sameBatchCommand(
+  echoed: unknown,
+  command: readonly string[] | undefined,
+): echoed is readonly string[] {
+  return (
+    command !== undefined &&
+    Array.isArray(echoed) &&
+    echoed.length === command.length &&
+    echoed.every((token, index) => token === command[index])
+  );
+}
+
 /** What follows the pointer move in a click. */
 export const CLICK_INPUT: readonly string[][] = [
   ['mouse', 'down'],

@@ -81,6 +81,25 @@ test('web interactor delegates first-slice operations to the scoped provider', a
   assert.deepEqual(snapshot.nodes, [{ index: 0, role: 'button', label: 'Submit' }]);
 });
 
+test('web interactor forwards the delay and the request signal to every text entry', async () => {
+  const { signal } = new AbortController();
+  const received: unknown[] = [];
+  const provider = makeWebProvider({
+    fill: async (_x, _y, _text, options) => void received.push(options),
+    fillRef: async (_ref, _text, options) => void received.push(options),
+    typeText: async (_text, options) => void received.push(options),
+  });
+  const { toolbox } = createWebHostStub();
+  const interactor = await createWebInteractor(toolbox, provider, undefined, signal);
+
+  await interactor.fill(1, 2, 'a', 5);
+  await interactor.fillRef?.('@e2', 'a', 5);
+  await interactor.type('a', 5);
+
+  assert.equal(received.length, 3);
+  for (const options of received) assert.deepEqual(options, { delayMs: 5, signal });
+});
+
 test('web interactor reports hover unsupported when the provider lacks it', async () => {
   await withWebProvider(makeWebProvider(), async () => {
     const interactor = await createWebInteractor(createWebHostStub().toolbox);

@@ -510,6 +510,23 @@ extension RunnerTests {
     XCTAssertEqual(status.lifecycleErrorAlertButtons, ["Nicht erlauben", "Erlauben"])
   }
 
+  func testCommandJournalKeepsTheActualReadBackOfATextEntryMismatch() {
+    let journal = RunnerCommandJournal()
+    let fill = runnerJournalCommand("type", id: "fill-mismatch")
+    var error = ErrorPayload(
+      code: "TEXT_ENTRY_MISMATCH",
+      message: "text entry read-back did not match the requested text"
+    )
+    error.actual = "12345"
+
+    journal.accept(command: fill)
+    journal.finish(command: fill, response: Response(ok: false, error: error))
+
+    let status = journal.status(normalizedCommandId: "fill-mismatch")
+    XCTAssertEqual(status.lifecycleErrorCode, "TEXT_ENTRY_MISMATCH")
+    XCTAssertEqual(status.lifecycleErrorActual, "12345")
+  }
+
   func testCommandJournalRetainsCompletedSequenceResults() throws {
     let journal = RunnerCommandJournal()
     let sequence = runnerJournalCommand("sequence", id: "sequence-completed")

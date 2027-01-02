@@ -22,6 +22,14 @@ A coding agent on Linux can test an iOS app without a local Mac. The simulator r
 - **No build yet?** [Copy the DeviceRouter prompt](https://router.agent-device.dev/docs/quickstart) to open iOS Settings and take a screenshot.
 - **Testing your own app?** For iOS, use a simulator build (`.app`). For Android, use an APK. [Choose a target that supports app installation](/docs/device-clouds#devicerouter).
 
+For one hosted device, use the [cloud-mobile skill](https://github.com/callstack/agent-device/blob/main/skills/cloud-mobile/SKILL.md). It checks live offers and asks for your time and spending limits before booking. For multiple devices, see [Test apps in parallel](#test-apps-in-parallel).
+
+```bash
+npx skills add callstack/agent-device --skill cloud-mobile
+```
+
+> Use /cloud-mobile to plan a test of my iOS app from Linux. Check whether my build works on a simulator. Stop before signing in, uploading a build or booking a device.
+
 ### Sign in and book a device
 
 - In an interactive terminal, run `agent-device auth login` and approve access in your browser.
@@ -58,7 +66,7 @@ npx skills add callstack/agent-device --skill swarm-verify
 ```
 
 - **iOS on a Mac** — Provide a simulator `.app` and bundle ID. Use [Simlock](https://incubator.callstack.com/simlock/) or a fresh simulator with [simslim](https://github.com/MobAI-App/simslim).
-- **Android** — Provide a trusted APK and package name. Use a separate instance of [APKSim (experimental)](/docs/commands#run-an-android-app-with-apksim-experimental) for each worker.
+- **Android** — Provide a trusted APK and package name. Give each worker its own [Google APKSim instance](/docs/commands#run-an-android-app-with-apksim-experimental) or [aglose/apksim ADB serial](/docs/commands#use-agloseapksim-over-adb).
 
 Try a dry run before you start any devices.
 

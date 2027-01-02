@@ -43,6 +43,10 @@ typedef struct {
 
 @interface BridgeRuntime : NSObject
 - (nullable instancetype)initWithError:(NSString *_Nullable *_Nullable)error;
+- (NSDictionary *)hitTestForProcess:(pid_t)pid
+                              point:(CGPoint)point
+                      maxDurationMs:(NSUInteger)maxDurationMs
+                          requestId:(NSString *)requestId;
 - (nullable NSDictionary *)snapshotForProcess:(pid_t)pid
                                          read:(SnapshotBridgeRead)read
                                     requestId:(NSString *)requestId
