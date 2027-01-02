@@ -18,36 +18,23 @@ afterEach(async () => {
 });
 
 test('recovery stops an orphaned stream that replaced itself through exec', async () => {
-  const stream = await startExecedStream();
-  expect(stream.initialMarker.command).toContain('while');
-  expect((await readProcessIdentityFacts(stream.initialMarker.pid)).command).toMatch(/^tail /);
+  const { sessionsDir, markerPath, running } = await startExecedStream();
+  const recorded = readMarkerFile(markerPath);
+  const live = await readProcessIdentityFacts(recorded.pid);
+  expect(recorded.command).toMatch(/\/xcrun simctl spawn sim-1 log stream$/);
+  expect(live.command).toMatch(/\/bin\/simctl spawn sim-1 log stream$/);
+  expect(live.command).not.toContain('xcrun');
 
-  // Recovery sees only the disk, as the next daemon does.
-  await vi.waitFor(async () => {
-    const result = await recoverLegacyAppLogMarkersAfterDaemonLock(stream.sessionsDir);
-    expect(result).toEqual({ recovered: [stream.markerPath], retained: [] });
-  });
+  const result = await recoverLegacyAppLogMarkersAfterDaemonLock(sessionsDir);
 
-  await stream.running.wait;
-  expect(isProcessAlive(stream.initialMarker.pid)).toBe(false);
-});
-
-test('a normal stop clears the marker that the exec refreshed', async () => {
-  const stream = await startExecedStream();
-  await vi.waitFor(() => expect(readMarkerFile(stream.markerPath).command).toMatch(/^tail /));
-  expect(fs.readdirSync(path.dirname(stream.markerPath))).toEqual(['app-log.pid']);
-
-  await stream.running.terminate();
-
-  expect(fs.existsSync(stream.markerPath)).toBe(false);
+  expect(result).toEqual({ recovered: [markerPath], retained: [] });
+  await running.wait;
+  expect(isProcessAlive(recorded.pid)).toBe(false);
 });
 
 test.each<[string, (actual: AppLogProcessMarker) => AppLogProcessMarker]>([
-  ['a reused pid', (actual) => ({ ...actual, startTime: 'Sun Aug 9 22:00:00 2026' })],
-  [
-    'an old marker with the command from before exec',
-    (actual) => ({ ...actual, command: 'xcrun simctl spawn sim-1 log stream' }),
-  ],
+  ['a reused pid', (actual) => ({ ...actual, startTime: 'posix:1000' })],
+  ['another command', (actual) => ({ ...actual, command: 'xcrun simctl spawn sim-1 log stream' })],
 ])('recovery leaves the live process of %s alone', async (_name, recorded) => {
   const { child, marker } = await startBystander();
   const { sessionsDir, markerPath } = sessionFixture();
@@ -59,6 +46,21 @@ test.each<[string, (actual: AppLogProcessMarker) => AppLogProcessMarker]>([
   expect(result.retained).toMatchObject([{ markerPath, reason: 'ownership-lost' }]);
   expect(child.exitCode ?? child.signalCode).toBeNull();
   expect(isProcessAlive(marker.pid)).toBe(true);
+});
+
+test.each([
+  ['simulator', 'simctl spawn sim-2 log stream'],
+  ['tool', 'devicectl spawn sim-1 log stream'],
+])('recovery leaves a stream of another %s alone', async (_name, command) => {
+  const { sessionsDir, markerPath, running } = await startExecedStream();
+  const recorded = readMarkerFile(markerPath);
+  fs.writeFileSync(markerPath, `${JSON.stringify({ ...recorded, command: `xcrun ${command}` })}\n`);
+
+  const result = await recoverLegacyAppLogMarkersAfterDaemonLock(sessionsDir);
+
+  expect(result.retained).toMatchObject([{ markerPath, reason: 'ownership-lost' }]);
+  expect(isProcessAlive(recorded.pid)).toBe(true);
+  await running.terminate();
 });
 
 test('recovery stops the process that an old marker names exactly', async () => {
@@ -83,25 +85,28 @@ function sessionFixture() {
   return { root, sessionsDir, markerPath };
 }
 
-/** A shell that publishes its marker, then execs `tail`, whose first output follows the exec. */
+/** An `xcrun` stand-in whose marker is published before it execs the `simctl` stand-in. */
 async function startExecedStream() {
   const { root, sessionsDir, markerPath } = sessionFixture();
   const gate = path.join(root, 'gate');
-  const source = path.join(root, 'source.log');
-  fs.writeFileSync(source, 'streaming\n');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  const script = (name: string, body: string) => {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return path.join(bin, name);
+  };
+  const simctl = script('simctl', 'echo streaming\nwhile :; do sleep 0.05; done');
+  const xcrun = script(
+    'xcrun',
+    `while [ ! -e '${gate}' ]; do sleep 0.02; done\nshift\nexec '${simctl}' "$@"`,
+  );
   const output = vi.fn(async () => {});
   const running = await createManagedAppLogProcesses(sessionsDir, process.env).start({
     command: {
       kind: 'host',
       request: {
-        executable: 'sh',
-        args: [
-          '-c',
-          'while [ ! -e "$1" ]; do sleep 0.02; done; exec tail -f "$2"',
-          'sh',
-          gate,
-          source,
-        ],
+        executable: xcrun,
+        args: ['simctl', 'spawn', 'sim-1', 'log', 'stream'],
         allowFailure: true,
       },
     },
@@ -109,10 +114,9 @@ async function startExecedStream() {
     markerPath,
   });
   cleanups.push(async () => await running.terminate());
-  const initialMarker = readMarkerFile(markerPath);
   fs.writeFileSync(gate, '');
   await vi.waitFor(() => expect(output).toHaveBeenCalled());
-  return { sessionsDir, markerPath, running, initialMarker };
+  return { sessionsDir, markerPath, running };
 }
 
 async function startBystander(): Promise<{ child: ChildProcess; marker: AppLogProcessMarker }> {
