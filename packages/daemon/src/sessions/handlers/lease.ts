@@ -55,7 +55,12 @@ import {
 } from '@agent-device/kernel/errors';
 import { LEASE_ALLOCATION_BUDGET_MS } from '@agent-device/command-registry/timeout-policy';
 import { getRequestSignal, isRequestCanceled } from '@agent-device/host-kit/request';
-import { listDownloadableArtifacts } from '../../resources/artifact-tracking.ts';
+import {
+  leaseVerifier,
+  leasedOutputRefusal,
+  listDownloadableArtifacts,
+  requestHoldsOutputLease,
+} from '../../resources/artifact-tracking.ts';
 import { attachReleaseDownload } from '../../resources/release-download.ts';
 import type { DaemonProviderCredentials } from '@agent-device/daemon-contracts/provider-credentials';
 import { shellQuoteIfNeeded } from '@agent-device/kernel/device-shell';
@@ -604,7 +609,9 @@ function resolveProviderSession(
     tenantId: leaseScope.tenantId,
   });
   if (providerSession) {
-    assertRequestHoldsActiveProviderLease(leaseRegistry, req, providerSession.leaseId);
+    if (!assertRequestHoldsActiveProviderLease(leaseRegistry, req, providerSession.leaseId)) {
+      assertRequestHoldsReleasedProviderLease(req, leaseScope.leaseId, providerSession.leaseId);
+    }
     return providerSession;
   }
   throw new AppError('UNAUTHORIZED', 'Provider session is not owned by the request tenant', {
@@ -615,8 +622,7 @@ function resolveProviderSession(
 /**
  * While its lease is active, a provider session belongs to the client that holds that lease: the
  * lookup needs the lease id and matching labels, as any request on the leased session does
- * (ADR 0007). A released provider session keeps its tenant-scoped retention lookup. Returns the
- * active lease's canonical id.
+ * (ADR 0007). Returns the active lease's canonical id, or `undefined` once the lease has ended.
  */
 function assertRequestHoldsActiveProviderLease(
   leaseRegistry: LeaseRegistry,
@@ -627,6 +633,31 @@ function assertRequestHoldsActiveProviderLease(
   if (!lease) return undefined;
   assertRequestPresentsLease(req, lease);
   return lease.leaseId;
+}
+
+/**
+ * After its lease ends, a retained provider session still belongs to that lease: every lease id
+ * claim the request sends (and its resolved scope) must match the producing lease id (ADR 0007).
+ */
+function assertRequestHoldsReleasedProviderLease(
+  req: DaemonRequest,
+  presentedLeaseId: string | undefined,
+  ownerLeaseId: string,
+): void {
+  const owner = leaseVerifier(ownerLeaseId);
+  if (!requestHoldsOutputLease(owner, presentedLeaseId)) {
+    throw leasedOutputRefusal('Provider session');
+  }
+  for (const claim of [
+    req.meta?.leaseId,
+    req.flags?.leaseId,
+    ...(req.internal?.displacedLeaseClaims?.leaseId ?? []),
+  ]) {
+    if (claim === undefined) continue;
+    if (typeof claim !== 'string' || !requestHoldsOutputLease(owner, claim)) {
+      throw leasedOutputRefusal('Provider session');
+    }
+  }
 }
 
 function readFlagString(
