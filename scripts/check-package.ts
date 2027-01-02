@@ -194,6 +194,13 @@ function assertPackedSources(installedRoot: string, packedPaths: string[]): void
       contents: fs.readFileSync(path.join(installedRoot, file), 'utf8'),
     }));
   const failures = [...testOnlyPathFailures(packedPaths), ...testOnlyContentFailures(runnerFiles)];
+  const inputDir = 'apple/simulator-input';
+  for (const name of fs.readdirSync(path.join(repoRoot, inputDir))) {
+    const asset = inputDir + '/' + name;
+    if (!packedPaths.includes(asset) || !fs.existsSync(path.join(installedRoot, asset))) {
+      failures.push(`Missing installed simulator input source: ${asset}`);
+    }
+  }
   const requireRunner = suppliedPackDestination || process.argv.includes('--require-apple-runner');
   if (
     requireRunner ||
