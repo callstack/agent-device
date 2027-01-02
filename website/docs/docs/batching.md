@@ -73,7 +73,7 @@ for the loop. Each call still captures a fresh image, and you pay the Node.js st
 ```js
 import { createAgentDeviceClient } from 'agent-device';
 
-const client = createAgentDeviceClient({ session: 'sim' });
+const client = createAgentDeviceClient({ session: 'sim', cwd: process.cwd() });
 for (let i = 0; i < 3; i++) {
   const frame = await client.capture.screenshot({ path: `shot-${i}.png` });
   console.log(frame.path, frame.width, frame.height);
