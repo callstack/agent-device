@@ -429,11 +429,62 @@ test('a tap after a scroll reuses the sender but only listens to the current req
   await run.answer('');
 });
 
-test.each([
-  { expectedPid: 43 },
-  { address: address(UDID.replace(/1$/, '2')) },
-  { address: address(UDID, '/private/lease') },
-])('a different target retires the idle sender before dispatch (%j)', async (change) => {
+test.each([address(UDID.replace(/1$/, '2')), address(UDID, '/private/lease')])(
+  'one runtime keeps independent warm senders for distinct simulator addresses %j',
+  async (other) => {
+    const runtime = new AbortController();
+    const first = helper();
+    const second = helper();
+    const warmA = prewarmSimulatorInput(TAP.address, runtime.signal);
+    await first.started;
+    const warmB = prewarmSimulatorInput(other, runtime.signal);
+    await second.started;
+    for (const run of [first, second]) run.reply({ ok: true, delivery: 'none' });
+    await Promise.all([warmA, warmB]);
+    for (const [address, run] of [
+      [TAP.address, first],
+      [other, second],
+      [TAP.address, first],
+    ] as const) {
+      const tap = sendSimulatorContact({ ...TAP, address, runtimeLifetime: runtime.signal });
+      await new Promise((resolve) => setImmediate(resolve));
+      run.reply(COMPLETE);
+      await tap;
+    }
+    assert.equal(vi.mocked(runCmdBackground).mock.calls.length, 2);
+    assert.equal(first.sent().trim().split('\n').length, 3);
+    assert.equal(second.sent().trim().split('\n').length, 2);
+    runtime.abort();
+    for (const run of [first, second]) {
+      assert.equal(run.inputEnded(), true);
+      await run.answer('');
+    }
+  },
+);
+
+test('overlapping contacts cannot take the same parked sender or consume each other’s reports', async () => {
+  const runtime = new AbortController();
+  const first = helper();
+  const initial = scroll(runtime.signal);
+  await first.started;
+  first.reply(COMPLETE);
+  await initial;
+  const second = helper();
+  const a = scroll(runtime.signal, 30);
+  const b = scroll(runtime.signal, 40);
+  await second.started;
+  assert.equal(first.sent().trim().split('\n').length, 2);
+  assert.equal(second.sent().trim().split('\n').length, 1);
+  second.reply(COMPLETE);
+  await b;
+  const failed = failureOf(a, 2);
+  await first.answer({ ok: false, delivery: 'none', reason: 'unavailable' });
+  assert.equal((await failed).details?.reason, 'unavailable');
+  runtime.abort();
+  await second.answer('');
+});
+
+test('a different PID retires the idle sender before dispatch', async () => {
   const runtime = new AbortController();
   const first = helper();
   const tap = sendSimulatorContact({ ...TAP, runtimeLifetime: runtime.signal });
@@ -441,7 +492,7 @@ test.each([
   first.reply(COMPLETE);
   await tap;
   const second = helper();
-  const again = sendSimulatorContact({ ...TAP, ...change, runtimeLifetime: runtime.signal });
+  const again = sendSimulatorContact({ ...TAP, expectedPid: 43, runtimeLifetime: runtime.signal });
   await second.started;
   assert.equal(first.inputEnded(), true);
   await first.answer('');

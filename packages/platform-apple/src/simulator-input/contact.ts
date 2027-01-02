@@ -107,9 +107,9 @@ async function sendPlan(
   let binary: string;
   try {
     ({ toolchain, binary } = await resolveSimulatorInput(signal));
-    const preparation = contact.runtimeLifetime && warming.get(contact.runtimeLifetime);
-    if (preparation && sameAddress(preparation.address, contact.address))
-      await untilAborted(preparation.ready, signal);
+    const preparation =
+      contact.runtimeLifetime && warming.get(contact.runtimeLifetime, contact.address);
+    if (preparation) await untilAborted(preparation, signal);
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
@@ -228,8 +228,27 @@ type Supervisor = ReturnType<typeof launchSupervisor>;
 
 // A parked process holds no pending command. Each new plan needs fresh display,
 // foreground and delivery checks.
-const idle = new WeakMap<AbortSignal, Supervisor>();
-const warming = new WeakMap<AbortSignal, { address: SimulatorAddress; ready: Promise<void> }>();
+function bySimulator<T>() {
+  const runtimes = new WeakMap<AbortSignal, Map<string, T>>();
+  const key = ({ simulatorSetPath, udid }: SimulatorAddress) =>
+    JSON.stringify([simulatorSetPath, udid]);
+  return {
+    get: (scope: AbortSignal, address: SimulatorAddress) => runtimes.get(scope)?.get(key(address)),
+    set(scope: AbortSignal, address: SimulatorAddress, value: T) {
+      let entries = runtimes.get(scope);
+      if (!entries) {
+        entries = new Map();
+        runtimes.set(scope, entries);
+      }
+      entries.set(key(address), value);
+    },
+    delete: (scope: AbortSignal, address: SimulatorAddress) =>
+      runtimes.get(scope)?.delete(key(address)),
+  };
+}
+
+const idle = bySimulator<Supervisor>();
+const warming = bySimulator<Promise<void>>();
 const IDLE_MS = 2500;
 
 const PREPARE = '{"prepare":true}';
@@ -240,19 +259,20 @@ export async function prewarmSimulatorInput(
   address: SimulatorAddress,
   runtimeLifetime: AbortSignal,
 ) {
-  if (runtimeLifetime.aborted || hasScopedAppleToolProvider() || idle.has(runtimeLifetime)) return;
-  const pending = warming.get(runtimeLifetime);
-  if (pending) return sameAddress(pending.address, address) ? pending.ready : undefined;
+  if (runtimeLifetime.aborted || hasScopedAppleToolProvider() || idle.get(runtimeLifetime, address))
+    return;
+  const pending = warming.get(runtimeLifetime, address);
+  if (pending) return pending;
   const ready = prepareSender(address, runtimeLifetime).finally(() =>
-    warming.delete(runtimeLifetime),
+    warming.delete(runtimeLifetime, address),
   );
-  warming.set(runtimeLifetime, { address, ready });
+  warming.set(runtimeLifetime, address, ready);
   return ready;
 }
 
 async function prepareSender(address: SimulatorAddress, runtimeLifetime: AbortSignal) {
   const { toolchain, binary } = await resolveSimulatorInput(runtimeLifetime);
-  if (runtimeLifetime.aborted || idle.has(runtimeLifetime)) return;
+  if (runtimeLifetime.aborted || idle.get(runtimeLifetime, address)) return;
   await runHelper(
     { address, runtimeLifetime },
     { binary, toolchain, plan: PREPARE, durationMs: 0 },
@@ -260,11 +280,11 @@ async function prepareSender(address: SimulatorAddress, runtimeLifetime: AbortSi
 }
 
 function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
-  const scope = contact.runtimeLifetime;
+  const { address, runtimeLifetime: scope } = contact;
   const lifetime = new AbortController();
   const { child, wait } = runCmdBackground(
     'xcrun',
-    buildSimctlArgsForAddress(contact.address, ['spawn', contact.address.udid, helper.binary]),
+    buildSimctlArgsForAddress(address, ['spawn', address.udid, helper.binary]),
     {
       stdio: ['pipe', 'pipe', 'ignore'],
       captureOutput: false,
@@ -293,7 +313,7 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
   function detach() {
     clearTimeout(idleTimer);
     scope?.removeEventListener('abort', retire);
-    if (scope && idle.get(scope) === supervisor) idle.delete(scope);
+    if (scope && idle.get(scope, address) === supervisor) idle.delete(scope, address);
   }
   function stop() {
     detach();
@@ -306,7 +326,6 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
     done,
     stop,
     detach,
-    address: contact.address,
     expectedPid: contact.expectedPid,
     binary: helper.binary,
     async waitForReply(line: PromiseWithResolvers<void>) {
@@ -319,8 +338,8 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
       }
     },
     park() {
-      if (!scope || scope.aborted || exited || killTimer || idle.has(scope)) return stop();
-      idle.set(scope, supervisor);
+      if (!scope || scope.aborted || exited || killTimer || idle.get(scope, address)) return stop();
+      idle.set(scope, address, supervisor);
       idleTimer = setTimeout(stop, IDLE_MS);
       scope.addEventListener('abort', retire, { once: true });
     },
@@ -330,12 +349,11 @@ function launchSupervisor(contact: SupervisorTarget, helper: Helper) {
 
 function takeSupervisor(contact: SupervisorTarget, helper: Helper) {
   const scope = contact.runtimeLifetime;
-  const previous = scope && idle.get(scope);
+  const previous = scope && idle.get(scope, contact.address);
   previous?.detach();
   let supervisor = previous;
   if (
     !supervisor ||
-    !sameAddress(supervisor.address, contact.address) ||
     supervisor.binary !== helper.binary ||
     (supervisor.expectedPid !== undefined && supervisor.expectedPid !== contact.expectedPid)
   ) {
@@ -439,10 +457,6 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
     signal?.removeEventListener('abort', stop);
     scope?.removeEventListener('abort', stop);
   }
-}
-
-function sameAddress(left: SimulatorAddress, right: SimulatorAddress) {
-  return left.udid === right.udid && left.simulatorSetPath === right.simulatorSetPath;
 }
 
 /** Without a whole report nothing is known, so the touch counts as sent. */
