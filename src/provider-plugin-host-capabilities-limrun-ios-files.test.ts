@@ -164,7 +164,12 @@ test.each([
     });
     const timeout = vi.spyOn(AbortSignal, 'timeout');
     try {
-      const added = operations.addMedia!({ path: photo, name: 'receipt', extension: 'jpg' });
+      const added = operations.addMedia!({
+        path: photo,
+        name: 'receipt',
+        kind: 'photo',
+        extension: 'jpg',
+      });
       if (fail) await expect(added).rejects.toMatchObject({ code: 'COMMAND_FAILED' });
       else expect(await added).toEqual({ fileName: f.storage.calls[0]?.name });
       // The upload gets the limit of media add, not the 15 s one of a small file.

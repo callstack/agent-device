@@ -54,6 +54,7 @@ export const unavailableDeploymentSnapshotAndShutdownOperationFacts = Object.fre
   ...screenshotRuntimeOperationFacts({ capture: unavailable }),
   findText: unavailable,
   querySelector: unavailable,
+  readTouchReceiver: unavailable,
   setViewport: unavailable,
   focusPoint: unavailable,
   typeText: unavailable,

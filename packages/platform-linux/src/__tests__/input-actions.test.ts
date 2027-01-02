@@ -116,18 +116,57 @@ test('sendKey uses ydotool with scancodes', async () => {
   );
 });
 
-test('typeLinux uses ydotool type', async () => {
+test('typeLinux sends the text to ydotool on stdin, where backslashes stay literal', async () => {
   const stub = waylandStub();
-  await typeLinux(providerOf(stub), 'hello');
+  await typeLinux(providerOf(stub), String.raw`C:\new`);
 
-  assert.ok(
-    calls(stub).some(
-      ([cmd, args]) =>
-        cmd === 'ydotool' &&
-        (args as string[]).includes('type') &&
-        (args as string[]).includes('hello'),
-    ),
+  assert.deepEqual(calls(stub), [['ydotool', ['type', '--file', '-']]]);
+  assert.equal(stub.commands[0]?.stdin, String.raw`C:\new`);
+});
+
+test('fillLinux passes its delay to ydotool', async () => {
+  const stub = waylandStub();
+  await fillLinux(recordingSleep(stub), 10, 20, String.raw`a\b`, 80);
+
+  const typeCall = stub.commands.at(-1);
+  assert.deepEqual(typeCall?.args, ['type', '--key-delay', '80', '--file', '-']);
+  assert.equal(typeCall?.stdin, String.raw`a\b`);
+});
+
+test.each([
+  // xdotool waits after every character, ydotool only between the characters of a run.
+  ['xdotool', x11Stub, 0],
+  ['ydotool', waylandStub, 100],
+])('typeLinux keeps the pace across short %s runs', async (_tool, createStub, expectedPause) => {
+  const stub = createStub();
+  const text = 'añ😀'.repeat(100);
+  const pauses: number[] = [];
+  await typeLinux(
+    createLinuxToolProvider(stub.toolbox, {
+      sleep: async (milliseconds) => {
+        pauses.push(milliseconds);
+      },
+    }),
+    text,
+    100,
+    new AbortController().signal,
   );
+
+  const runs = stub.commands.map(({ args, stdin }) => stdin ?? args.at(-1) ?? '');
+  assert.equal(runs.join(''), text);
+  assert.deepEqual(pauses, Array(runs.length - 1).fill(expectedPause));
+  for (const [index, command] of stub.commands.entries()) {
+    assert.ok(Array.from(runs[index]!).length * 100 <= 1_000);
+    // An aborted signal kills the tool, which can leave a key pressed.
+    assert.equal(command.signal, undefined);
+  }
+});
+
+test('typeLinux allows an xdotool character to outlast the action timeout', async () => {
+  const stub = x11Stub();
+  await typeLinux(providerOf(stub), 'a', 10_000);
+
+  assert.ok(stub.commands[0]!.timeoutMs! > 10_000);
 });
 
 test('longPressLinux holds the left button between ydotool down and up codes', async () => {

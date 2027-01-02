@@ -81,11 +81,17 @@ Choose a different file for `--out`. If the destination refers to the input scri
 
 Export escapes regex metacharacters in selector IDs and preserves variable references. `cart.pay` becomes `cart\.pay` so it cannot match `cartXpay`, and `cart.${BUTTON_ID}` becomes `cart\.${BUTTON_ID}`. Maestro still treats the substituted variable value as a regular expression. If the escaped literal exceeds the regex length limit, export reports the source line.
 
+Export warns when a wait has `--scope`, because the Maestro wait does not preserve that capture scope. A native `wait text` matches a literal substring, while the exported Maestro text selector is a full-match regular expression: `Saved` can match `Saved successfully` in the native wait but not in Maestro. For an enabled editable field that is not showing a hint, the native wait matches its identifier or a distinct label, not its typed value or a label that repeats that value, as Android may report. Native text waits can also use a backend text read before scoped snapshot capture, so scope does not necessarily exclude text outside the scoped tree on every backend. Explicit wait timeouts are preserved.
+
 Export preserves trailing blank lines in `inputText` and `env` values. For example, a final `type "Draft\n\n"` step produces an `inputText` value with both line breaks.
+
+If a `type` or nonempty `fill` step sets `--delay-ms` above zero, `replay export` warns that the YAML omits the delay. Use native `.ad` replay to keep it.
 
 Each `open <appId>` exports with an explicit `launchApp.appId`, so a flow can switch between apps and return to the original app. The first app remains the flow's default `appId`; relaunch options and app-specific deep links stay attached to their authored targets.
 
 Deep links, including schemes without `//` such as `tel:` and `mailto:`, export as `openLink`. A standalone `open tel:+15551234567` emits only the link command; `open com.example.app mailto:agent@example.test` emits the app launch followed by the link.
+
+`scroll down 0.25` and `scroll down --pixels 120` each export as one Maestro `scroll`. The exporter warns when it omits a scroll distance or an `--until` condition and its `--max-passes` limit. Use native `.ad` replay if the next step depends on where the scroll stops.
 
 On the native iOS runner, use `tapOn` on a visible dismissal control. If the app supports drag dismissal, use a `swipe` that stays above the keyboard.
 

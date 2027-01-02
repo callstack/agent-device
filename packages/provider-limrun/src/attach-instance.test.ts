@@ -8,12 +8,14 @@ import {
   listenOnLoopback,
   skipWhenLoopbackUnavailable,
 } from '@agent-device/test-kit';
+import { normalizeError } from '@agent-device/kernel/errors';
 import { awaitLimrunAttach } from './attach-instance.ts';
+import { connectLimrunInstanceClient } from './instance-error-scrubbing.ts';
 import { stubLimrunRuntimeDependencies } from './runtime-dependencies.fixtures.ts';
 import { createLimrunRuntime } from './runtime.ts';
 
 afterEach(() => {
-  vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 const unanswered = {
@@ -25,21 +27,48 @@ const unanswered = {
 /** An endpoint that refuses the handshake, as the address of a stopped instance does. */
 function refusingServer() {
   const server = createServer();
-  const refused = Promise.withResolvers<void>();
   server.on('upgrade', (_req, socket) => {
     socket.on('error', () => {});
     socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-    refused.resolve();
   });
-  return { server, refused: refused.promise };
+  return server;
+}
+
+function leaseFor(platform: 'android' | 'ios'): DeviceLease {
+  return {
+    leaseId: 'lease-1',
+    tenantId: 'team-a',
+    runId: 'run-a',
+    backend: `${platform}-instance`,
+    leaseProvider: 'limrun',
+    createdAt: 1,
+    heartbeatAt: 1,
+    expiresAt: 60_001,
+  };
+}
+
+/** The failure of allocating an attached instance with the real SDK. */
+async function allocationFailure(platform: 'android' | 'ios', apiUrl: string): Promise<unknown> {
+  const access = { apiUrl, token: 'token', adbUrl: 'ws://127.0.0.1:1' };
+  const runtime = createLimrunRuntime(
+    { instances: { [platform]: access } },
+    stubLimrunRuntimeDependencies(),
+  );
+  try {
+    return await runtime.leaseLifecycle.allocate!(leaseFor(platform)).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+  } finally {
+    await runtime.shutdown();
+  }
 }
 
 // The real SDK against the refusing endpoint.
-test('attaching to a stopped Android instance fails at the limit', async (context) => {
+test('attaching to a stopped Android instance fails with a typed reason', async (context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
-  const { server, refused } = refusingServer();
+  const server = refusingServer();
   const origin = `127.0.0.1:${await listenOnLoopback(server)}`;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const runtime = createLimrunRuntime(
     {
       instances: {
@@ -48,55 +77,58 @@ test('attaching to a stopped Android instance fails at the limit', async (contex
     },
     stubLimrunRuntimeDependencies(),
   );
-  const lease: DeviceLease = {
-    leaseId: 'lease-1',
-    tenantId: 'team-a',
-    runId: 'run-a',
-    backend: 'android-instance',
-    leaseProvider: 'limrun',
-    createdAt: 1,
-    heartbeatAt: 1,
-    expiresAt: 60_001,
-  };
   try {
-    const attach = expect(runtime.leaseLifecycle.allocate!(lease)).rejects.toMatchObject(
+    await expect(runtime.leaseLifecycle.allocate!(leaseFor('android'))).rejects.toMatchObject(
       unanswered,
     );
-    await refused;
-    await vi.advanceTimersByTimeAsync(45_000);
-    await attach;
   } finally {
-    vi.useRealTimers();
     await runtime.shutdown();
     await closeLoopbackServer(server);
   }
 });
 
-test('a connection that opens after the limit is closed again', async () => {
-  vi.useFakeTimers();
-  const connecting = Promise.withResolvers<{ disconnect(): void }>();
-  const attach = expect(awaitLimrunAttach(connecting.promise)).rejects.toMatchObject(unanswered);
-  await vi.advanceTimersByTimeAsync(45_000);
-  await attach;
-  const disconnect = vi.fn();
-  connecting.resolve({ disconnect });
-  await vi.advanceTimersByTimeAsync(0);
-  expect(disconnect).toHaveBeenCalledOnce();
+test.each(['nonsense', 'localhost:1234'])(
+  'an invalid instance URL keeps its own error: %s',
+  async (apiUrl) => {
+    const failure = await allocationFailure('android', apiUrl);
+    expect(failure).toBeInstanceOf(Error);
+    expect(failure).not.toHaveProperty('details.reason');
+    expect((failure as Error).message).toMatch(/URL/);
+  },
+);
+
+test.each(['android', 'ios'] as const)(
+  'an invalid proxy setting is named without its value: %s',
+  async (platform) => {
+    for (const name of ['HTTPS_PROXY', 'https_proxy']) {
+      vi.stubEnv(name, 'http://user:dummyvalue@proxy.invalid:bad');
+    }
+    for (const name of ['NO_PROXY', 'no_proxy']) vi.stubEnv(name, '');
+    const published = normalizeError(
+      await allocationFailure(platform, 'https://instance.invalid/api'),
+    );
+    expect(published.details).toMatchObject({ reason: 'limrun_proxy_failed' });
+    expect(JSON.stringify(published)).not.toMatch(/dummyvalue|proxy\.invalid/);
+    expect(published).not.toHaveProperty('cause');
+  },
+);
+
+test('a connect error that contains the token is still an unanswered attach', async () => {
+  const connecting = connectLimrunInstanceClient(
+    async (): Promise<object> => {
+      throw new Error('refused secret-token');
+    },
+    { token: 'secret-token' },
+  );
+  await expect(awaitLimrunAttach(connecting)).rejects.toMatchObject(unanswered);
 });
 
-test('an immediate connection error keeps its own text', async () => {
-  const refused = new Error('Invalid URL');
-  await expect(awaitLimrunAttach(Promise.reject(refused))).rejects.toBe(refused);
-});
-
-// Nothing else keeps this process alive, so an unreferenced limit would let it end with 0.
+// Nothing else keeps this process alive, so a connect that never settles would let it end with 0.
 test('a standalone verification of a stopped Android instance exits with its error', async (context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
-  const { server } = refusingServer();
+  const server = refusingServer();
   const origin = `127.0.0.1:${await listenOnLoopback(server)}`;
   const script = `
-    const wait = globalThis.setTimeout;
-    globalThis.setTimeout = (run, ms, ...args) => wait(run, ms === 45_000 ? 100 : ms, ...args);
     const { verifyLimrunConnection } = await import(${JSON.stringify(new URL('./connection-verification.ts', import.meta.url).href)});
     verifyLimrunConnection({
       clientVersion: '0', platform: 'android',

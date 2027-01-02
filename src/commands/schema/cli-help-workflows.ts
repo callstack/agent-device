@@ -147,6 +147,7 @@ Alerts:
     agent-device snapshot -i
     agent-device press @e3
   ALERT_UNRESOLVED means alert could not finish reading the prompt state or found an app alert, Safari dialog, or dismiss-popup window without actionable controls. Inspect it with screenshot, then snapshot -i. On iOS, a coordinate press can also return ALERT_UNRESOLVED before tapping if the check for a blocking system prompt is inconclusive. Inspect the screen with screenshot before retrying.
+  On the Apple XCUITest runner, ALERT_NOT_ACTIVATED means no button was activated (details.dispatched: no). ALERT_DEADLINE_EXCEEDED and ALERT_CONFIRMATION_UNAVAILABLE mean the one activation went out and the dismissal was not confirmed (details.dispatched: unknown, details.reason: alert-window-expired). Run alert get before acting again.
   Do not use settings permission to answer a dialog already on screen. Reserve settings permission for setup/resetting permission state before a flow.
 
 Diagnostics and traces:

@@ -1,5 +1,7 @@
+import type { TouchReceiverVerdict } from '@agent-device/contracts/backend';
 import type {
   HittabilityProbeReading,
+  ReadTouchReceiverInput,
   TouchReceiverElement,
   TouchReceiverReading,
   QuerySelectorInput,
@@ -10,11 +12,28 @@ import type {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { parseRect } from '@agent-device/kernel/record';
 import type { RunnerCallOptions } from '@agent-device/contracts/interactor-types';
+import { classifyTouchReceiverReading } from './touch-receiver-reading.ts';
 
 type AppleSelectorQueryRequest = Readonly<{
   device: DeviceInfo;
   signal: AbortSignal;
 }>;
+
+function buildRunnerCallOptions(
+  request: AppleSelectorQueryRequest,
+  input: Pick<QuerySelectorInput, 'options' | 'execution' | 'signal'>,
+): RunnerCallOptions {
+  const signal = input.signal ? AbortSignal.any([request.signal, input.signal]) : request.signal;
+  signal.throwIfAborted();
+  // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
+  // runner-call fields, with the composed signal replacing the caller's own.
+  const surface = input.options?.surface ?? input.execution?.surface;
+  return {
+    ...input.execution,
+    ...(surface === undefined ? {} : { surface }),
+    signal,
+  };
+}
 
 /**
  * The runner's live, tree-independent node read. The daemon never asks the runner a question
@@ -31,32 +50,10 @@ export function bindAppleQuerySelectorRuntime(
 ): Pick<SelectorObservationRuntimeOperations, 'querySelector'> {
   return Object.freeze({
     querySelector: async (input: QuerySelectorInput): Promise<QuerySelectorResult> => {
-      const signal = input.signal
-        ? AbortSignal.any([request.signal, input.signal])
-        : request.signal;
-      signal.throwIfAborted();
-      // Same projection bindAppleFindTextRuntime builds: the execution context is exactly the
-      // runner-call fields, with the composed signal replacing the caller's own.
-      const surface = input.options?.surface ?? input.execution?.surface;
-      const options: RunnerCallOptions = {
-        ...input.execution,
-        ...(surface === undefined ? {} : { surface }),
-        signal,
-      };
+      const options = buildRunnerCallOptions(request, input);
       // Deferred exactly like the retired daemon-side edge: the runner client binds its host at
       // evaluation, so mechanics load on the first read, never with the runtime façade.
-      const { queryAppleRunnerSelector, readAppleRunnerTouchReceiver } =
-        await import('./core/runner-selector-query.ts');
-      if (input.probe === 'touchReceiver') {
-        const data = await readAppleRunnerTouchReceiver(
-          request.device,
-          input.point,
-          input.targetRect,
-          input.options?.appBundleId,
-          options,
-        );
-        return Object.freeze({ found: false, touchReceiver: readTouchReceiver(data) });
-      }
+      const { queryAppleRunnerSelector } = await import('./core/runner-selector-query.ts');
       const data = await queryAppleRunnerSelector(
         request.device,
         input.selector,
@@ -76,6 +73,29 @@ export function bindAppleQuerySelectorRuntime(
         found: data.found === true,
         ...(node ? { node } : {}),
       });
+    },
+  });
+}
+
+export function bindAppleReadTouchReceiverRuntime(
+  request: AppleSelectorQueryRequest,
+): Pick<SelectorObservationRuntimeOperations, 'readTouchReceiver'> {
+  return Object.freeze({
+    readTouchReceiver: async (input: ReadTouchReceiverInput): Promise<TouchReceiverVerdict> => {
+      const options = buildRunnerCallOptions(request, input);
+      const { readAppleRunnerTouchReceiver } = await import('./core/runner-selector-query.ts');
+      const data = await readAppleRunnerTouchReceiver(
+        request.device,
+        input.target.point,
+        input.target.node.rect,
+        input.options?.appBundleId,
+        options,
+      );
+      return classifyTouchReceiverReading(
+        readTouchReceiver(data),
+        input.target.node,
+        input.target.parent,
+      );
     },
   });
 }

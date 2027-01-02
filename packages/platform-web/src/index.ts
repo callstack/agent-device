@@ -1,3 +1,4 @@
+import type { RunnerContext } from '@agent-device/contracts/interactor-types';
 import type { PlatformContribution, PlatformHost, PlatformSetup } from 'agent-device/plugins';
 import type { WebToolbox } from './toolbox.ts';
 import type {
@@ -62,12 +63,12 @@ function webPlatformPlugin() {
             family: 'web',
             inventoryModule,
             runtimeModule,
-            createInteractor: async () => {
+            createInteractor: async (_device, { signal }: RunnerContext) => {
               const [{ createWebInteractor }, bound] = await Promise.all([
                 import('./interactor.ts'),
                 toolbox(),
               ]);
-              return await createWebInteractor(bound, undefined, stateDir);
+              return await createWebInteractor(bound, undefined, stateDir, signal);
             },
             withRequestProvider: async (provider, task) => {
               const { withWebProvider } = await import('./provider.ts');

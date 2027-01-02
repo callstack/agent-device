@@ -95,6 +95,7 @@ A request shape still belongs to the leaf mechanic.
 `RequestExecutionScope.bindDevice(device, use)` resolves the exact owner, checks required facts, classifies preferred and conditional facts, creates or reuses the ownership-qualified request binding, and verifies every required and advertised implementation.
 A missing advertised implementation is a runtime-contract error.
 The returned projection exposes required operations as non-optional and declared preferred and conditional operations as optional and present only when available.
+An omitted preferred or conditional fact is treated as unavailable so older plugins built against an earlier contracts copy keep working, while an omitted required fact remains a contract error.
 Undeclared operations are inaccessible, and the broad cached runtime stays private.
 The descriptor and handler share a non-widened declaration; assertions and optional admission cannot manufacture required proof.
 The runtime-facet-narrowing gate and compile-time contract tests enforce this boundary.

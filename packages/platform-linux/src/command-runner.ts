@@ -53,7 +53,7 @@ export type LinuxCommandRunner = Readonly<{
     }>,
   ): void;
   /** Paces synthesized input steps, on the host clock the family's requests already run under. */
-  sleep(milliseconds: number): Promise<void>;
+  sleep(milliseconds: number, signal?: AbortSignal): Promise<void>;
 }>;
 
 export function createLinuxCommandRunner(host: PlatformHost): LinuxCommandRunner {
@@ -75,6 +75,6 @@ export function createLinuxCommandRunner(host: PlatformHost): LinuxCommandRunner
         .catch((error: unknown) => ({ pid: 0, error: normalizeError(error).message })),
     }),
     diagnose: (event) => host.emitDiagnostic(event),
-    sleep: async (milliseconds) => await sleep(milliseconds),
+    sleep: async (milliseconds, signal) => await sleep(milliseconds, undefined, { signal }),
   });
 }

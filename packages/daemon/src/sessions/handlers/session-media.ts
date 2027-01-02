@@ -30,31 +30,31 @@ export async function handleMediaCommand(
   const ref = sessionStore.lookup(sessionName);
   const guard = requireSessionOrExplicitSelector('media', ref?.session, req.flags);
   if (guard) return guard;
-  const [action, photoPath, ...extra] = req.positionals ?? [];
-  if (action !== 'add' || !photoPath?.trim() || extra.length > 0) {
+  const [action, mediaPath, ...extra] = req.positionals ?? [];
+  if (action !== 'add' || !mediaPath?.trim() || extra.length > 0) {
     return errorResponse('INVALID_ARGS', 'media requires: media add <path>');
   }
   const uploadedArtifactId = req.meta?.uploadedArtifactId;
   if (!uploadedArtifactId) {
-    return await addPhoto(params, ref, expandSessionPath(photoPath, requestCwd(req, params.host)));
+    return await addMedia(params, ref, expandSessionPath(mediaPath, requestCwd(req, params.host)));
   }
   // Acquire before the cleanup scope: a rejected foreign upload ID must not delete that upload.
   const uploadedPath = prepareUploadedArtifact(uploadedArtifactId, req.meta?.tenantId);
   try {
-    return await addPhoto(params, ref, uploadedPath);
+    return await addMedia(params, ref, uploadedPath);
   } finally {
     cleanupUploadedArtifact(uploadedArtifactId);
   }
 }
 
-async function addPhoto(
+async function addMedia(
   params: RuntimeCommandHandlerParams,
   ref: SessionRef | undefined,
   path: string,
 ): Promise<DaemonResponse> {
   const { req, sessionStore } = params;
-  const { requirePhotoFile } = await import('@agent-device/capture-kit/photo-file');
-  const photo = await requirePhotoFile(path);
+  const { requireMediaFile } = await import('@agent-device/capture-kit/media-file');
+  const media = await requireMediaFile(path);
   const device = await resolveCommandDevice({
     session: ref?.session,
     req,
@@ -69,12 +69,12 @@ async function addPhoto(
 
   const runtime = await requireRuntimeBinding(params.bindDevice)(device, readyAddMediaUse);
   await readyDeviceForDispatch(params, ref, runtime.operations.ensureReady);
-  const { fileName } = await runtime.operations.addMedia({ path, ...photo });
+  const { fileName } = await runtime.operations.addMedia({ path, ...media });
   const data: MediaCommandResult = {
     action: 'add',
     platform: isIosFamily(device) ? 'ios' : 'android',
     fileName,
-    message: `Added photo to the gallery: ${fileName}`,
+    message: `Added ${media.kind} to the gallery: ${fileName}`,
   };
   recordSessionAction(sessionStore, ref, req, 'media', data);
   return { ok: true, data };

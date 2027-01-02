@@ -70,10 +70,15 @@ export type PullAppGroupFileInput = Readonly<{
   appBundleId?: string;
 }>;
 
-/** One photo on the daemon host, checked by the daemon: `extension` states what the bytes hold. */
-export type AddMediaInput = Readonly<{ path: string; name: string; extension: 'jpg' | 'png' }>;
+/** One file on the daemon host, checked by the daemon: `kind` and `extension` state what the bytes hold. */
+export type AddMediaInput = Readonly<{
+  path: string;
+  name: string;
+  kind: 'photo' | 'video';
+  extension: 'jpg' | 'png' | 'mp4' | 'mov';
+}>;
 
-/** The name the gallery holds the photo under. */
+/** The name the gallery holds the photo or video under. */
 export type AddMediaResult = Readonly<{ fileName: string }>;
 
 export type AppUninstallInput = Readonly<{ app: string }>;

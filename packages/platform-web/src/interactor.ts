@@ -11,6 +11,7 @@ export async function createWebInteractor(
   toolbox: WebToolbox,
   provider?: WebProvider,
   stateDir?: string,
+  signal?: AbortSignal,
 ): Promise<Interactor> {
   // A request's scoped provider wins; an out-of-request local path binds the plugin's own host
   // into its default provider instead of reading an ambient one (#3794).
@@ -44,12 +45,12 @@ export async function createWebInteractor(
         }
       : {}),
     focus: (x, y) => resolvedProvider.click(x, y),
-    type: (text, delayMs) => resolvedProvider.typeText(text, { delayMs }),
-    fill: (x, y, text, delayMs) => resolvedProvider.fill(x, y, text, { delayMs }),
+    type: (text, delayMs) => resolvedProvider.typeText(text, { delayMs, signal }),
+    fill: (x, y, text, delayMs) => resolvedProvider.fill(x, y, text, { delayMs, signal }),
     ...(fillRef
       ? {
           fillRef: async (ref: string, text: string, delayMs?: number) => {
-            await fillRef(ref, text, { delayMs });
+            await fillRef(ref, text, { delayMs, signal });
             return { ref: stripAtPrefix(ref), text, delayMs: delayMs ?? 0 };
           },
         }

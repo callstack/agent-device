@@ -196,7 +196,7 @@ function valueMarker(node: SnapshotNode, type: string): string | undefined {
  * these nodes and `valueMarker` skips them, so the two cannot drift. Secure fields count, by role
  * or by the producer's `password` / `editable` facts, whatever display role their type maps to.
  */
-function isEditableRole(node: SnapshotNode, type: string): boolean {
+export function isEditableRole(node: SnapshotNode, type = snapshotNodeKind(node)): boolean {
   return (
     type === 'text-field' ||
     type === 'text-view' ||

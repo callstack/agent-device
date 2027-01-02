@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
-import { addAndroidPhoto } from './add-photo.ts';
+import { addAndroidMedia } from './add-media.ts';
 
 const device: DeviceInfo = {
   platform: 'android',
@@ -11,7 +11,13 @@ const device: DeviceInfo = {
   target: 'mobile',
   booted: true,
 };
-const photo = { path: '/client/receipt.jpg', name: 'receipt', extension: 'jpg' } as const;
+const photo = {
+  path: '/client/receipt.jpg',
+  name: 'receipt',
+  kind: 'photo',
+  extension: 'jpg',
+} as const;
+const video = { path: '/client/clip', name: 'clip', kind: 'video', extension: 'mov' } as const;
 const ok = { stdout: '', stderr: '', exitCode: 0 };
 const READABLE_ROW = { ...ok, stdout: 'Row: 0 width=640, height=480\n' };
 
@@ -54,23 +60,30 @@ function adbHost(answers: Partial<Record<Step, typeof ok | (() => typeof ok)>> =
 
 const signal = () => new AbortController().signal;
 
-test('pushes, scans and confirms the photo in the gallery', async () => {
-  const adb = adbHost();
+test.each([
+  [photo, /^receipt-[0-9a-f-]{36}\.jpg$/, 'Pictures', 'images'],
+  [video, /^clip-[0-9a-f-]{36}\.mov$/, 'Movies', 'video'],
+] as const)(
+  'pushes, scans and confirms the $kind in the gallery',
+  async (media, name, directory, table) => {
+    const adb = adbHost();
 
-  const result = await addAndroidPhoto(adb.host, device, photo, signal());
+    const result = await addAndroidMedia(adb.host, device, media, signal());
 
-  expect(result.fileName).toMatch(/^receipt-[0-9a-f-]{36}\.jpg$/);
-  const devicePath = `/storage/emulated/0/Pictures/${result.fileName}`;
-  expect(adb.steps()).toEqual(['sdk', 'user', 'push', 'scan', 'query']);
-  expect(adb.calls[2]?.args).toEqual(['push', '/client/receipt.jpg', devicePath]);
-  expect(adb.calls[3]?.args.join(' ')).toContain(devicePath);
-  expect(adb.calls[4]?.args.join(' ')).toContain(result.fileName);
-});
+    expect(result.fileName).toMatch(name);
+    const devicePath = `/storage/emulated/0/${directory}/${result.fileName}`;
+    expect(adb.steps()).toEqual(['sdk', 'user', 'push', 'scan', 'query']);
+    expect(adb.calls[2]?.args).toEqual(['push', media.path, devicePath]);
+    expect(adb.calls[3]?.args.join(' ')).toContain(devicePath);
+    expect(adb.calls[4]?.args.join(' ')).toContain(`content://media/external/${table}/media`);
+    expect(adb.calls[4]?.args.join(' ')).toContain(result.fileName);
+  },
+);
 
 test('gives two photos with one name two files', async () => {
   const adb = adbHost();
-  const first = await addAndroidPhoto(adb.host, device, photo, signal());
-  const second = await addAndroidPhoto(adb.host, device, photo, signal());
+  const first = await addAndroidMedia(adb.host, device, photo, signal());
+  const second = await addAndroidMedia(adb.host, device, photo, signal());
   expect(first.fileName).not.toBe(second.fileName);
 });
 
@@ -83,7 +96,7 @@ test.each([
   ['a'.repeat(300), 'a'.repeat(100)],
 ])('stores %j under a name of plain characters', async (name, stem) => {
   const adb = adbHost();
-  const { fileName } = await addAndroidPhoto(adb.host, device, { ...photo, name }, signal());
+  const { fileName } = await addAndroidMedia(adb.host, device, { ...photo, name }, signal());
   expect(fileName.replace(/-[0-9a-f-]{36}\.jpg$/, '')).toBe(stem);
 });
 
@@ -94,7 +107,7 @@ test.each([
 ])('removes the pushed file when the gallery reports %s', async (_label, query) => {
   const adb = adbHost({ query });
 
-  await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+  await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: { reason: 'media-photo-not-readable' },
   });
@@ -103,12 +116,24 @@ test.each([
   expect(adb.calls[5]?.args.join(' ')).toContain(adb.calls[2]!.args[2]);
 });
 
+test('removes a video without a picture and names it in the error', async () => {
+  const adb = adbHost({ query: { ...ok, stdout: 'Row: 0 width=NULL, height=NULL\n' } });
+
+  await expect(addAndroidMedia(adb.host, device, video, signal())).rejects.toMatchObject({
+    code: 'COMMAND_FAILED',
+    message: 'Android could not read the video',
+    details: { reason: 'media-video-not-readable' },
+  });
+
+  expect(adb.steps().at(-1)).toBe('remove');
+});
+
 test.each(['push', 'scan', 'query'] as const)(
   'removes the pushed file and keeps the error when %s fails',
   async (step) => {
     const adb = adbHost({ [step]: { stdout: '', stderr: 'device offline', exitCode: 1 } });
 
-    await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+    await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
       code: 'COMMAND_FAILED',
       details: { stderr: 'device offline', exitCode: 1 },
     });
@@ -127,7 +152,7 @@ test.each([
   ],
 ])('keeps the first error and names the file when the removal %s', async (_label, remove) => {
   const adb = adbHost({ scan: { stdout: '', stderr: 'scan failed', exitCode: 1 }, remove });
-  await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+  await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
     details: {
       stderr: 'scan failed',
       leftOnDevice: expect.stringMatching(/^\/storage\/emulated\/0\/Pictures\/receipt-/),
@@ -144,7 +169,7 @@ test('removes a photo whose request is cancelled during the push', async () => {
     },
   });
 
-  await expect(addAndroidPhoto(adb.host, device, photo, controller.signal)).rejects.toThrow(
+  await expect(addAndroidMedia(adb.host, device, photo, controller.signal)).rejects.toThrow(
     'cancelled',
   );
 
@@ -155,7 +180,7 @@ test('removes a photo whose request is cancelled during the push', async () => {
 test('refuses Android 10 before the push', async () => {
   const adb = adbHost({ sdk: { ...ok, stdout: '29\n' } });
 
-  await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+  await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
     message: expect.stringContaining('Android 11'),
     details: { reason: 'media-android-version-unsupported', sdk: 29, dispatched: 'no' },
@@ -168,7 +193,7 @@ test.each([
   ['user', 'Reading the Android user failed'],
 ] as const)('fails before the push when the %s answer is not a number', async (step, message) => {
   const adb = adbHost({ [step]: { ...ok, stdout: 'unknown\n' } });
-  await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+  await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     message,
   });
@@ -177,7 +202,7 @@ test.each([
 
 test('refuses before the push when a second Android user is in the foreground', async () => {
   const adb = adbHost({ user: { ...ok, stdout: '10\n' } });
-  await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+  await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
     code: 'UNSUPPORTED_OPERATION',
     details: { reason: 'media-android-secondary-user', dispatched: 'no' },
   });
@@ -187,7 +212,7 @@ test('refuses before the push when a second Android user is in the foreground', 
 test('fails before the push when the Android version cannot be read', async () => {
   const adb = adbHost({ sdk: { stdout: '', stderr: 'device offline', exitCode: 1 } });
 
-  await expect(addAndroidPhoto(adb.host, device, photo, signal())).rejects.toMatchObject({
+  await expect(addAndroidMedia(adb.host, device, photo, signal())).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
     details: { stderr: 'device offline' },
   });

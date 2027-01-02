@@ -102,7 +102,7 @@ export type DeviceReadinessRuntimeHost = Readonly<{
     /** Reads the bounded memo populated only by a fresh native Booted observation. */
     wasRecentlyObservedBooted(device: DeviceInfo): Promise<boolean>;
     /**
-     * Publishes a FRESH Booted observation. `simctl list devices -j` costs ~0.7s per spawn and one
+     * Publishes a FRESH Booted observation. `simctl list devices -j` costs a process spawn and one
      * flow makes several boot checks, so the host memoizes what readiness just observed. Callers
      * must never publish a cached or persisted listing.
      */

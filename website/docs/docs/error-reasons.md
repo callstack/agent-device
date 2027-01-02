@@ -346,6 +346,7 @@ When lease release cannot be confirmed, `error.details.releaseStatus` is `unknow
 | `media-android-version-unsupported` | The gallery scan that `media add` uses needs Android 11 or newer, so nothing was sent. |
 | `media-android-secondary-user` | A second Android user is in the foreground. adb reaches only the gallery of the main user, so nothing was sent. |
 | `media-photo-not-readable` | Android read no width and height from the photo. The pushed file is removed again, or named in `leftOnDevice`. |
+| `media-video-not-readable` | Android read no width and height from the video, for example because it holds only sound. The pushed file is removed again, or named in `leftOnDevice`. |
 
 ### `metro`
 
@@ -835,6 +836,20 @@ These reasons can come from more than one command.
 | `signing_auth_key_incomplete` | The App Store Connect API key variables are set only in part; xcodebuild takes all three or none. |
 | `signing_auth_key_invalid_path` | The App Store Connect API key path names no readable regular file; the build refuses before it starts. |
 | `runner_cache_uncertifiable` | The runner build products cannot be certified for cache reuse; `details.refusalReason` says why. |
+| `runner_reply_lost` | A mutation's reply was lost and status recovery found no result, so it may have run; observe the screen before acting again. |
+| `runner_forwarding_unavailable` | The HTTP forwarder in front of the runner answered 502, 503 or 504. |
+| `bundle_identifier_already_registered` | The runner's bundle identifier is taken; set AGENT_DEVICE_IOS_BUNDLE_ID to a unique value. |
+| `signing_no_development_team` | The runner build needs a development team for signing. |
+| `signing_provisioning_profile_missing` | No installed provisioning profile covers the runner, or the one found is unusable. |
+| `signing_unspecified` | The runner build failed on code signing for a cause the output does not name. |
+| `devtools_security_developer_mode_disabled` | DevToolsSecurity is disabled on the host, so the UI test runner cannot be attached. |
+| `simulator_service_hub_unavailable` | macOS refused to load this Xcode's simulator service; select an Xcode that supports this macOS. |
+| `simulator_set_destination_not_found` | xcodebuild found no simulator with this id in the requested simulator set. |
+| `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
+| `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
+| `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
+| `runner_automation_mode_stalled` | Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session. |
+| `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_busy` | The runner was still busy with an earlier command and refused this one; retry it. |
 | `runner_main_thread_timeout` | The command's work on the app's main thread did not finish in time, so it may have run. |
 | `no_text_input_at_point` | A coordinate `fill` point identified no text input, so nothing was tapped or typed. |
@@ -856,20 +871,6 @@ These reasons can come from more than one command.
 | `runner_token_unsupported` | The runner build does not require a listener token; rebuild it with this agent-device version. |
 | `runner_sequence_invalid` | The daemon refused a runner action sequence before sending it, so nothing reached the device. |
 | `runner_session_ownership_changed` | Another request took over the Apple runner session before this command was sent. |
-| `runner_reply_lost` | A mutation's reply was lost and status recovery found no result, so it may have run; observe the screen before acting again. |
-| `runner_forwarding_unavailable` | The HTTP forwarder in front of the runner answered 502, 503 or 504. |
-| `bundle_identifier_already_registered` | The runner's bundle identifier is taken; set AGENT_DEVICE_IOS_BUNDLE_ID to a unique value. |
-| `signing_no_development_team` | The runner build needs a development team for signing. |
-| `signing_provisioning_profile_missing` | No installed provisioning profile covers the runner, or the one found is unusable. |
-| `signing_unspecified` | The runner build failed on code signing for a cause the output does not name. |
-| `devtools_security_developer_mode_disabled` | DevToolsSecurity is disabled on the host, so the UI test runner cannot be attached. |
-| `simulator_service_hub_unavailable` | macOS refused to load this Xcode's simulator service; select an Xcode that supports this macOS. |
-| `simulator_set_destination_not_found` | xcodebuild found no simulator with this id in the requested simulator set. |
-| `device_developer_mode_disabled` | Developer Mode is off on the physical device, so it refuses the runner. |
-| `device_developer_disk_image_unavailable` | The physical device reports no developer disk image, and the runner build named no other cause. |
-| `runner_listener_port_in_use` | The runner's listener failed to bind its assigned port because that port was already in use. |
-| `runner_automation_mode_stalled` | Physical iPhone or iPad stalled while enabling UI Automation or initiating the testmanagerd control session. |
-| `build_failed_unclassified` | The runner did not start and no rule proves a cause; the hint gives the cache-recovery steps. |
 | `runner_process_exited` | The runner launcher exited before the runner accepted a connection. |
 | `runner_termination_failed` | The runner launcher could not stop its runner process. |
 | `runner_output_failed` | Reading the runner's output failed while it was starting, so the runner was stopped. |
@@ -1246,6 +1247,7 @@ These reasons can come from more than one command.
 | `limrun_download_too_large` | The download body is larger than the byte budget, so the transfer stopped. |
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
+| `limrun_proxy_failed` | The connection to the instance failed at the proxy: its setting is not valid, or its answer was not. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
 | `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure. |
 | `limrun_perf_app_not_running` | The app has no process on the instance, so there is nothing to sample. |
@@ -1262,7 +1264,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_adb_tunnel_cleaned_up` | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it. |
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
-| `limrun_attach_unanswered` | An existing Android instance did not answer in time, most likely because it was stopped. |
+| `limrun_attach_unanswered` | An existing Android instance refused or did not answer a new connection, most likely because it was stopped. |
 | `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
 | `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
 | `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
