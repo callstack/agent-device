@@ -47,6 +47,7 @@ static const NSInteger kScrollViewAutomationType = 46;
 static const NSInteger kScrollBarAutomationType = 47;
 static const NSInteger kWebViewAutomationType = 58;
 static const NSInteger kButtonAutomationType = 9;
+static const NSInteger kSwitchAutomationType = 40;
 static const NSInteger kLinkAutomationType = 42;
 static const NSUInteger kMaxOverflowProbesTotal = 8;
 static const NSTimeInterval kOverflowProbeBudgetSeconds = 0.25;
@@ -202,6 +203,8 @@ static Class<AgentDeviceDisplay> displayClass(void) {
 
 @protocol NativeAxHitElement <AgentDeviceForegroundElement>
 + (nullable id<NativeAxHitElement>)elementAtCoordinate:(CGPoint)point withVisualPadding:(BOOL)padding;
++ (nullable id<NativeAxHitElement>)elementWithAXUIElement:(CFTypeRef)element;
+- (nullable id<NativeAxHitElement>)parent;
 - (nullable void *)elementRef;
 @end
 
@@ -818,6 +821,69 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
                        elements:nil];
 }
 
+// The switch's view ancestry skips the named SwiftUI Toggle. Only its own shallow
+// snapshot can link that exact view to the Toggle. Never match by class or frame alone.
+- (nullable id)innerSwitchOf:(id)reference node:(NSDictionary *)node
+{
+  NSString *identifier = node[kAttributeIdentifier];
+  if (![node[kAttributeElementType] isEqual:@"SwiftUI.AccessibilityNode"] ||
+      ![node[kAttributeAutomationType] isEqual:@(kSwitchAutomationType)] ||
+      ![identifier isKindOfClass:NSString.class] || !identifier.length) return nil;
+  NSArray *keys = [self attributeNumbers:@[kAttributeElementType, kAttributeIdentifier, kAttributeLabel]];
+  if (keys.count != 3) return nil;
+  NSDictionary *options = @{@"traverseFromParentsToChildren":@YES, @"attributes":keys,
+                            @"maxDepth":@2, @"maxChildren":@3, @"maxArrayCount":@3};
+  NSDictionary *tree = [self userTestingSnapshotForElement:reference options:options error:NULL];
+  if (![tree isKindOfClass:NSDictionary.class] || ![SnapshotNodeElement(tree) isEqual:reference]) return nil;
+  NSDictionary *owner = tree[kSnapshotAttributes];
+  NSArray *children = tree[kSnapshotChildren];
+  if (![owner isKindOfClass:NSDictionary.class] || ![owner[keys[1]] isEqual:identifier] ||
+      ![children isKindOfClass:NSArray.class] || children.count != 2) return nil;
+  id result = nil;
+  for (NSDictionary *child in children) {
+    if (![child isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *facts = child[kSnapshotAttributes];
+    if (![facts isKindOfClass:NSDictionary.class] || facts[keys[1]]) return nil;
+    if ([facts[keys[0]] isEqual:@"UISwitch"]) {
+      if (result || facts[keys[2]]) return nil;
+      result = SnapshotNodeElement(child);
+      if (!result) return nil;
+    } else if (![facts[keys[0]] isEqual:@"SwiftUI.AccessibilityNode"] ||
+               ![facts[keys[2]] isEqual:node[kAttributeLabel]]) return nil;
+  }
+  return result;
+}
+
+// The ordinary AX hit can name a row under a touch-intercepting view, even when that
+// view is hidden from accessibility. The position API with its last flag set returns
+// the underlying view hit. A table cell's content view can be the immediate receiver.
+- (nullable NSString *)touchMatchAtPoint:(CGPoint)point reference:(id)reference node:(NSDictionary *)node pid:(pid_t)pid
+{
+  int (*copyAtPoint)(CFTypeRef, float, float, CFTypeRef *, bool) =
+      dlsym(RTLD_DEFAULT, "AXUIElementCopyElementAtPositionWithParams");
+  Class<NativeAxHitElement> elementClass = (Class<NativeAxHitElement>)objc_lookUpClass("AXElement");
+  if (!copyAtPoint || ![elementClass respondsToSelector:@selector(elementWithAXUIElement:)]) return nil;
+  id app = CFBridgingRelease(_createApplication(pid));
+  if (!app) return nil;
+  CFTypeRef value = NULL;
+  int status = copyAtPoint((__bridge CFTypeRef)app, point.x, point.y, &value, true);
+  id view = CFBridgingRelease(value);
+  if (status || !view) return nil;
+  id<NativeAxHitElement> current = [elementClass elementWithAXUIElement:(__bridge CFTypeRef)view];
+  id innerSwitch = nil;
+  for (NSUInteger depth = 0; depth < 8 && current && current.pid == pid; depth++) {
+    if (![current respondsToSelector:@selector(elementRef)]) return nil;
+    id candidate = (__bridge id)current.elementRef;
+    if (!candidate) return nil;
+    if ([candidate isEqual:reference]) return @"element";
+    if (depth == 0) innerSwitch = [self innerSwitchOf:reference node:node];
+    if (innerSwitch && [candidate isEqual:innerSwitch]) return @"inner-switch";
+    if (![current respondsToSelector:@selector(parent)]) return nil;
+    current = current.parent;
+  }
+  return nil;
+}
+
 - (NSDictionary *)readHitForProcess:(pid_t)pid point:(CGPoint)point requestId:(NSString *)requestId
 {
   Class<NativeAxHitElement> elementClass = (Class<NativeAxHitElement>)objc_lookUpClass("AXElement");
@@ -869,7 +935,10 @@ static pid_t foregroundPid(id<AgentDeviceForegroundElement> application)
       return failureResponse(requestId, @"reader_unavailable", @"hit-element-unreadable",
           readFailure.localizedDescription ?: @"the hit element reported no facts");
     }
-    hit = landscape ? @{@"node":node, @"landscape":landscape} : @{@"node":node};
+    NSMutableDictionary *facts = [@{@"node":node} mutableCopy];
+    facts[@"touchMatch"] = [self touchMatchAtPoint:point reference:reference node:node pid:pid];
+    if (landscape) facts[@"landscape"] = landscape;
+    hit = facts;
   }
   ownerFailure = [self proofFailureForProcess:pid requireFullScreenWindow:YES secondaryPanel:nil];
   if (ownerFailure) {

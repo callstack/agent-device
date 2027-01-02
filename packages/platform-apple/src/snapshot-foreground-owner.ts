@@ -25,11 +25,8 @@ type ForegroundOwnerCaptureDeps = Readonly<{
 const FOREGROUND_OWNER_POLL_MS = 100;
 
 /**
- * Captures the app the bridge names as the screen's owner and reports it as `foregroundOwnerApp`.
- * The owner read only selects the app and its pid: the capture reads that exact process under
- * foreground-owner proof, so the bridge requires it to own the screen with a measured full-screen
- * window at every native read, checks the system surface hosts around it, and every fallback
- * refuses.
+ * Bind capture to the full-screen owner PID. The router checks the requested bundle against
+ * that PID and the bridge verifies foreground ownership throughout the read.
  */
 export async function captureForegroundOwner(
   deps: ForegroundOwnerCaptureDeps,
@@ -37,7 +34,12 @@ export async function captureForegroundOwner(
   input: CaptureSnapshotInput,
   signal: AbortSignal,
 ): Promise<SnapshotResult> {
-  const { appBundleId, pid } = await resolveForegroundOwnerApp(deps, device, signal);
+  const { appBundleId, pid } = await resolveForegroundOwnerApp(
+    deps,
+    device,
+    signal,
+    input.options?.appBundleId,
+  );
   const result = await deps.router.capture(
     device,
     {
@@ -50,21 +52,20 @@ export async function captureForegroundOwner(
       },
     },
     signal,
-    async () => {
-      throw foregroundOwnerUnprovenError('bridge-fallback');
+    async (_request, cause) => {
+      throw foregroundOwnerUnprovenError(
+        input.options?.appBundleId ? cause.code : 'bridge-fallback',
+      );
     },
   );
   return { ...result, foregroundOwnerApp: { bundleId: appBundleId } };
 }
 
-/**
- * The installed app whose process the bridge names as the primary foreground owner, with a window
- * measured to fill the screen. Exactly one installed app may map to that pid.
- */
 async function resolveForegroundOwnerApp(
   deps: ForegroundOwnerCaptureDeps,
   device: DeviceInfo,
   signal: AbortSignal,
+  expectedApp?: string,
 ): Promise<Readonly<{ appBundleId: string; pid: number }>> {
   if (!hasSimulatorBridge(device) || !deps.readOwner) {
     throw foregroundOwnerUnprovenError('no-simulator-bridge');
@@ -73,7 +74,15 @@ async function resolveForegroundOwnerApp(
   if (owner.windowGeometry !== 'fullScreen') {
     throw foregroundOwnerUnprovenError(`app-window-${owner.windowGeometry}`);
   }
-  const { listRunningIosSimulatorAppsForPid } = await import('./core/app-resolution.ts');
+  const { isSimulatorAppOwner, listRunningIosSimulatorAppsForPid } =
+    await import('./core/app-resolution.ts');
+  // The router resolves a named app to its current process and checks the owner PID before
+  // acquisition. Only attach needs to discover the bundle from the PID.
+  if (expectedApp !== undefined) {
+    if (!isSimulatorAppOwner(expectedApp))
+      throw foregroundOwnerUnprovenError('foreground-owner-not-an-app');
+    return { appBundleId: expectedApp, pid: owner.pid };
+  }
   let apps: readonly string[];
   try {
     apps = await listRunningIosSimulatorAppsForPid(device, owner.pid);

@@ -150,6 +150,8 @@ export type BackendAlertResult =
     };
 
 export type BackendTapOptions = RepeatedInput & {
+  /** Absence of a receiver probe is not evidence that the caller supplied coordinates. */
+  tapOrigin?: 'coordinate' | 'ref-plan';
   button?: ClickButton;
   /**
    * The observation whose geometry produced the tap point. Absent for a raw coordinate and for a

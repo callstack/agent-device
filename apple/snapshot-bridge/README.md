@@ -55,6 +55,13 @@ The daemon then never builds, adopts, prewarms, or starts the XCTest runner for 
 Provider Simulators, physical devices, and the other Apple platforms do not change.
 
 - `open`, `close`, ordinary snapshots, and screenshots use `simctl`, this bridge, and the framebuffer reader.
+- A local iPhone can send one primary press to a named control in the session app.
+  The local guest checks the receiver against a complete capture and checks it again after the sender starts.
+  Both hits must name the same process generation, control and display orientation.
+  A second built-in panel, an unknown orientation or a different foreground owner prevents dispatch.
+  The hosted bridge does not accept hit requests.
+  iOS 26.2 and 26.5 report the receiving process on lift only. On iOS 27 the sender checks down and lift.
+  A delivery report does not prove that the control acted. Never retry an unconfirmed contact automatically.
 - Admission refuses an operation that only the runner serves with `unsupported-device-backend`.
 - `assertLocalRunnerPermitted` refuses a runner start that reaches the runner package with `native_only_simulator_runner_refused`.
 - A bridge refusal is the snapshot's answer: `native_only_simulator_snapshot_refused`, with the bridge code in `details.snapshotRefusal`.
@@ -111,7 +118,18 @@ It accepts only upright portrait (`rot0`) and landscape (`rot90` or `rot270`). I
 It returns one element or a null hit.
 Only a non-null landscape hit includes the rotation and panel point.
 The generation identifies a process, not a screen. Callers must check that the tree was accepted and is still current.
-A plain overlay can intercept touches while AXRuntime still names the element below it.
+A plain overlay can intercept touches while the accessibility hit still names the element below it.
+For each named hit, the guest also requests the view at the same panel point.
+It returns `touchMatch: "element"` if the view or one of its first seven parents has the named element’s AX reference.
+For a SwiftUI Toggle with an identifier, a shallow read can link its unnamed `UISwitch` to the view at the point.
+The guest returns `touchMatch: "inner-switch"` only when the view chain contains that exact child reference.
+The host requires this match on both reads at the switch point. A label match alone cannot authorize a Toggle press.
+The walk stops at a process boundary.
+An unavailable view hit cannot authorize input.
+A match describes the accessibility hierarchy at the time of the read.
+On iOS 26.5 and 27.0, a transparent view hidden from accessibility and attached directly to the app window can intercept the touch while both reads still identify the control below.
+The same cover inside a view controller was detectable.
+A positive match also cannot predict a view change after the read.
 This read sends no input. The hosted reader does not accept this request.
 
 ## Foreground ownership

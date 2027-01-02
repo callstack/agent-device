@@ -1,0 +1,258 @@
+import { beforeEach, expect, test, vi } from 'vitest';
+import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
+import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
+import { attachSnapshotViewportEvidence } from '@agent-device/contracts/snapshot-private-evidence';
+import { ios } from '../snapshot-route.fixtures.ts';
+import { bindNativePress } from './bind.ts';
+import { sendSimulatorContact } from './contact.ts';
+import type { NativeAxHit } from '../snapshot-source/hit-test.ts';
+
+vi.mock('./contact.ts', () => ({
+  MAX_CONTACT_DURATION_MS: 10000,
+  prewarmSimulatorInput: vi.fn(async () => {}),
+  sendSimulatorContact: vi.fn(async (contact: import('./contact.ts').SimulatorContact) => {
+    await contact.beforeDispatch?.();
+    delivered();
+  }),
+}));
+
+const delivered = vi.fn();
+const appBundleId = 'dev.example';
+const point = { x: 20, y: 120 };
+const rect = { x: 0, y: 100, width: 390, height: 50 };
+const node: RawSnapshotNode = {
+  index: 0,
+  pid: 13,
+  type: 'Button',
+  identifier: 'buy',
+  hittable: true,
+  rect,
+};
+const matchedHit = { node, touchMatch: 'element' as const };
+const probe = {
+  target: { point, node: { type: 'Button', identifier: 'buy', rect } },
+  options: { appBundleId },
+} as const;
+const tap = {
+  appBundleId,
+  point,
+  options: { button: 'primary', count: 1, intervalMs: 0, holdMs: 0, jitterPx: 0, doubleTap: false },
+} as const;
+const refused = { details: { dispatched: 'no', reason: 'simulator_press_unproven' } };
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+function setup(
+  changes: Partial<
+    Pick<SnapshotResult, 'nodes' | 'foregroundOwnerApp' | 'truncated' | 'comparisonIdentity'>
+  > = {},
+  hit: NativeAxHit = matchedHit,
+  viewport: typeof rect | null = { x: 0, y: 0, width: 390, height: 844 },
+) {
+  const snapshot: SnapshotResult = {
+    backend: 'xctest',
+    producer: 'simulator-ax-bridge',
+    nodes: [node],
+    truncated: false,
+    foregroundOwnerApp: { bundleId: appBundleId },
+    comparisonIdentity: {
+      producer: 'simulator-ax-bridge',
+      intent: 'full',
+      lineage: { generation: 'app-1' },
+      presentationKey: {
+        projection: 'raw',
+        depth: null,
+        scope: null,
+        interactiveOnly: false,
+        customActions: false,
+      },
+      residue: [],
+    },
+    ...changes,
+  };
+  if (snapshot.nodes && viewport)
+    attachSnapshotViewportEvidence(snapshot.nodes, {
+      kind: 'reported',
+      rect: viewport,
+    });
+  const hitTest = vi.fn(async (): Promise<NativeAxHit | null> => hit);
+  const captureForegroundOwner = vi.fn(async () => snapshot);
+  const binding = bindNativePress(
+    ios,
+    new AbortController().signal,
+    { hitTest, captureForegroundOwner },
+    new AbortController().signal,
+  );
+  return { ...binding, hitTest, captureForegroundOwner };
+}
+
+test('a selector press consumes one matching receiver, then checks again after sender preparation', async () => {
+  const b = setup();
+  await expect(b.readTouchReceiver(probe)).resolves.toEqual({ kind: 'target' });
+  await b.tapPoint(tap);
+  expect(delivered).toHaveBeenCalledTimes(1);
+  expect(b.captureForegroundOwner).toHaveBeenCalledWith(
+    ios,
+    { options: { appBundleId, raw: true } },
+    expect.any(AbortSignal),
+  );
+  expect(b.hitTest).toHaveBeenCalledTimes(2);
+  expect(b.hitTest).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ pid: 13, generation: 'app-1', point }),
+  );
+  expect(sendSimulatorContact).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedPid: 13,
+      points: [
+        { ...point, ms: 0 },
+        { ...point, ms: 20 },
+      ],
+    }),
+  );
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(delivered).toHaveBeenCalledTimes(1);
+});
+test('only an explicitly requested coordinate can initiate its own receiver check', async () => {
+  const b = setup();
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  await b.tapPoint({ ...tap, options: { ...tap.options, tapOrigin: 'coordinate' } });
+  expect(b.hitTest).toHaveBeenCalledTimes(2);
+  expect(delivered).toHaveBeenCalledTimes(1);
+});
+test.each([
+  { truncated: true },
+  { nodes: [node, node] },
+  {
+    nodes: [
+      { index: 0, type: 'Application', pid: 13 },
+      { ...node, index: 1, pid: 99 },
+    ],
+  },
+  { foregroundOwnerApp: { bundleId: 'other' } },
+  { comparisonIdentity: undefined },
+])('incomplete or ambiguous proof refuses %j', async (changes) => {
+  const b = setup(changes);
+  await expect(b.readTouchReceiver(probe)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+test.each([
+  null,
+  { ...matchedHit, touchMatch: undefined },
+  { ...matchedHit, node: { ...node, identifier: 'other' } },
+  { ...matchedHit, node: { ...node, enabled: false } },
+  {
+    ...matchedHit,
+    landscape: { width: 844, height: 390, x: 120, y: 824, rotation: 'rot90' as const },
+  },
+])('a changed final hit refuses %j', async (changed) => {
+  const b = setup();
+  await b.readTouchReceiver(probe);
+  b.hitTest.mockResolvedValueOnce(changed);
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test.each([
+  null,
+  { x: 1, y: 0, width: 390, height: 844 },
+  { x: 0, y: 0, width: 390, height: Infinity },
+])('refuses missing, shifted or invalid panel evidence %j', async (viewport) => {
+  const b = setup({}, undefined, viewport);
+  await expect(b.readTouchReceiver(probe)).rejects.toMatchObject(refused);
+  expect(b.hitTest).not.toHaveBeenCalled();
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test.each([
+  [0, 50],
+  [120, 120],
+])('a Switch uses the default dwell only without an explicit hold (%i ms)', async (holdMs, ms) => {
+  const toggle = { ...node, type: 'Switch' };
+  const b = setup({ nodes: [toggle] }, { ...matchedHit, node: toggle });
+  await b.readTouchReceiver(probe);
+  await b.tapPoint({ ...tap, options: { ...tap.options, holdMs } });
+  expect(sendSimulatorContact).toHaveBeenCalledWith(
+    expect.objectContaining({
+      points: [
+        { ...point, ms: 0 },
+        { ...point, ms },
+      ],
+    }),
+  );
+  expect(delivered).toHaveBeenCalledTimes(1);
+});
+
+test('a coordinate press refuses a changed receiver after preparation', async () => {
+  const b = setup();
+  b.hitTest.mockResolvedValueOnce(matchedHit).mockResolvedValueOnce(null);
+  await expect(
+    b.tapPoint({ ...tap, options: { ...tap.options, tapOrigin: 'coordinate' } }),
+  ).rejects.toMatchObject(refused);
+  expect(b.hitTest).toHaveBeenCalledTimes(2);
+  expect(delivered).not.toHaveBeenCalled();
+});
+
+test('a named AX hit behind an unrelated touch receiver cannot authorize input', async () => {
+  const b = setup({}, { ...matchedHit, touchMatch: undefined });
+  await expect(b.readTouchReceiver(probe)).rejects.toMatchObject(refused);
+  await expect(
+    b.tapPoint({ ...tap, options: { ...tap.options, tapOrigin: 'coordinate' } }),
+  ).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test('the enclosing SwiftUI Toggle label is not a switch contact point', async () => {
+  const owner = { ...node, type: 'Switch', role: 'SwiftUI.AccessibilityNode' };
+  const b = setup({ nodes: [owner] }, { ...matchedHit, node: owner });
+  await b.readTouchReceiver(probe);
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  await expect(
+    b.tapPoint({ ...tap, options: { ...tap.options, tapOrigin: 'coordinate' } }),
+  ).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test.each([100, 101])('the final receiver read has a time limit (%i ms)', async (elapsed) => {
+  const b = setup();
+  await b.readTouchReceiver(probe);
+  let now = 0;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+  try {
+    b.hitTest.mockImplementationOnce(async () => {
+      now += elapsed;
+      return matchedHit;
+    });
+    if (elapsed === 100) {
+      await b.tapPoint(tap);
+      expect(delivered).toHaveBeenCalledTimes(1);
+    } else {
+      await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+      expect(delivered).not.toHaveBeenCalled();
+    }
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test('the verified inner switch receives one press, but a change to the owner refuses', async () => {
+  const owner = { ...node, type: 'Switch', role: 'SwiftUI.AccessibilityNode' };
+  const hit = { ...matchedHit, node: owner, touchMatch: 'inner-switch' as const };
+  const b = setup({ nodes: [owner] }, hit);
+  await b.readTouchReceiver(probe);
+  await b.tapPoint(tap);
+  expect(delivered).toHaveBeenCalledTimes(1);
+  await b.readTouchReceiver(probe);
+  b.hitTest.mockResolvedValueOnce({ ...hit, touchMatch: 'element' });
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(delivered).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  node,
+  { ...node, type: 'Switch', role: 'SwiftUI.AccessibilityNode', identifier: ' ', label: 'Flight' },
+])('an inner switch requires an identified Toggle owner (%j)', async (owner) => {
+  const b = setup({ nodes: [owner] }, { ...matchedHit, node: owner, touchMatch: 'inner-switch' });
+  await expect(b.readTouchReceiver(probe)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});

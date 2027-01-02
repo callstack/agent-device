@@ -65,10 +65,18 @@ function setup() {
   return { store, session };
 }
 
+test('only an explicit coordinate press can ask the backend to find its own receiver', async () => {
+  const { store, session } = setup();
+  const result = await runInteraction(store, session.name, 'press', ['40', '760']);
+  expect(result?.ok).toBe(true);
+  expect(mockTapPoint.mock.calls[0]?.[0].options.tapOrigin).toBe('coordinate');
+});
+
 test('the active ref frame supplies input geometry before the side-effect seam expires it', async () => {
   const { store, session } = setup();
   const result = await runInteraction(store, session.name, 'click', ['@e2']);
   expect(result?.ok).toBe(true);
+  expect(mockTapPoint.mock.calls[0]?.[0].options.tapOrigin).toBeUndefined();
   expect(mockTapPoint).toHaveBeenCalledWith(
     expect.objectContaining({
       point: { x: 40, y: 760 },
@@ -97,6 +105,7 @@ test('a selector uses this request capture rather than the stored input geometry
   mockInteractorSnapshot.mockResolvedValue({ nodes, backend: 'xctest', producer: 'apple-runner' });
   const result = await runInteraction(store, session.name, 'click', ['role=button label=Home']);
   expect(result?.ok).toBe(true);
+  expect(mockTapPoint.mock.calls[0]?.[0].options.tapOrigin).toBeUndefined();
   expect(mockTapPoint.mock.calls[0]?.[0].options.coordinateTapTextInputEvidence).toEqual({
     targetBundleId: session.appBundleId,
     point: { x: 40, y: 760 },

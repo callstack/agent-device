@@ -7,7 +7,7 @@ import type {
   ResolvedInteractionTarget,
   ResolvedTarget,
 } from '@agent-device/contracts/interaction';
-import { AppError } from '@agent-device/kernel/errors';
+import { AppError, discloseUnclassifiedDispatch } from '@agent-device/kernel/errors';
 import { describeTapBesideFloatingBar } from '@agent-device/selectors/node-touch-point';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { Point } from '@agent-device/kernel/snapshot';
@@ -184,11 +184,17 @@ async function tapCommand(
     expectedResolvedTarget: options.expectedResolvedTarget,
     preresolvedTarget: options.preresolvedTarget,
   };
-  const resolved = await resolveInteractionTarget(runtime, options, resolutionRequest);
-  if (!runtime.backend.tap) {
-    throw new AppError('UNSUPPORTED_OPERATION', 'tap is not supported by this backend');
+  let atRest: ResolvedInteractionTarget;
+  try {
+    const resolved = await resolveInteractionTarget(runtime, options, resolutionRequest);
+    if (!runtime.backend.tap) {
+      throw new AppError('UNSUPPORTED_OPERATION', 'tap is not supported by this backend');
+    }
+    atRest = await admitResolvedTarget(runtime, options, resolutionRequest, resolved);
+  } catch (error) {
+    if (error instanceof AppError) throw discloseUnclassifiedDispatch(error, 'no');
+    throw error;
   }
-  const atRest = await admitResolvedTarget(runtime, options, resolutionRequest, resolved);
   const point = aimedPoint(runtime.backend.tapTarget, atRest, requireResolvedPoint(atRest));
   const pointObservation = pointObservationOf(atRest);
   let backendResult;
@@ -200,6 +206,7 @@ async function tapCommand(
       holdMs: options.holdMs,
       jitterPx: options.jitterPx,
       doubleTap: options.doubleTap,
+      ...(options.target.kind === 'point' ? { tapOrigin: 'coordinate' as const } : {}),
       ...(pointObservation ? { pointObservation } : {}),
     });
   } catch (error) {
@@ -316,6 +323,7 @@ async function tapRefPlanCommand(
         toBackendContext(runtime, options),
         member.point,
         {
+          tapOrigin: 'ref-plan',
           button: options.button,
           count: options.count,
           intervalMs: options.intervalMs,

@@ -23,12 +23,17 @@ static NSString *captureScenario;
 @interface AXElement : NSObject
 @property(nonatomic) pid_t pid;
 @property(nonatomic) CGRect frame;
+@property(nonatomic, weak) AXElement *parent;
 + (id)primaryApp;
 + (id)systemApplication;
 @end
 
 static CGPoint probed;
 @implementation AXElement
++ (id)elementWithAXUIElement:(CFTypeRef)element
+{
+  return (__bridge id)element;
+}
 + (id)elementAtCoordinate:(CGPoint)point withVisualPadding:(BOOL)padding
 {
   if (padding) abort();
@@ -56,6 +61,25 @@ static CGPoint probed;
   return systemApplicationElement;
 }
 @end
+
+static AXElement *switchChild;
+
+static int copyAtPoint(CFTypeRef app, float x, float y, CFTypeRef *value, bool viewHit)
+{
+  if (!app || !viewHit || x != (float)probed.x || y != (float)probed.y) abort();
+  if ([captureScenario isEqual:@"hit-touch-null"]) return 0;
+  if ([captureScenario isEqual:@"hit-touch-error"]) {
+    *value = CFBridgingRetain(primaryApplication);
+    return -1;
+  }
+  AXElement *receiver = [AXElement new];
+  receiver.pid = [captureScenario isEqual:@"hit-touch-foreign"] ? 7 : 42;
+  receiver.parent = switchChild ?: primaryApplication;
+  if ([captureScenario isEqual:@"hit-touch-cycle"]) receiver.parent = receiver;
+  if ([captureScenario isEqual:@"hit-touch-cover"]) receiver.parent = nil;
+  *value = CFBridgingRetain([captureScenario isEqual:@"hit-touch-direct"] ? primaryApplication : receiver);
+  return 0;
+}
 
 static CFTypeRef createApplication(pid_t pid) { return CFBridgingRetain([NSObject new]); }
 
@@ -104,6 +128,24 @@ static id snapshot(id element, NSDictionary *options, NSError **error)
   if ([captureScenario hasPrefix:@"hit-"]) {
     if ([captureScenario isEqual:@"hit-lost"]) primaryApplication = systemApplicationElement;
     if ([captureScenario isEqual:@"hit-empty"]) return @{};
+    if (switchChild) {
+      NSString *identifier = [captureScenario isEqual:@"hit-touch-switch-unidentified"] ? @"" : @"flight";
+      NSDictionary *owner = @{@0: @"SwiftUI.AccessibilityNode", @2: @"Airplane mode", @5: identifier, @6: [NSObject new], @7: @40};
+      if (![options[@"maxDepth"] isEqual:@2]) return @{@"UIAccessibilitySnapshotKeyAttributes": owner};
+      NSMutableDictionary *attributes = [@{@0: @"UISwitch"} mutableCopy];
+      if ([captureScenario isEqual:@"hit-touch-switch-button"]) attributes[@0] = @"UIButton";
+      if ([captureScenario isEqual:@"hit-touch-switch-labelled"]) attributes[@2] = @"Other";
+      if ([captureScenario isEqual:@"hit-touch-switch-identified"]) attributes[@5] = @"other";
+      id ref = [captureScenario isEqual:@"hit-touch-switch-other"] ? [AXElement new] : switchChild;
+      NSDictionary *child = @{@"UIAccessibilitySnapshotKeyAttributes":attributes, @"UIAccessibilitySnapshotKeyElement":ref};
+      NSString *text = [captureScenario isEqual:@"hit-touch-switch-label-mismatch"] ? @"Other" : @"Airplane mode";
+      NSDictionary *label = @{@"UIAccessibilitySnapshotKeyAttributes":@{@0:@"SwiftUI.AccessibilityNode",@2:text}};
+      NSArray *children = @[label, child];
+      if ([captureScenario isEqual:@"hit-touch-switch-ambiguous"]) children = @[child, child];
+      if ([captureScenario isEqual:@"hit-touch-switch-sole"]) children = @[child];
+      return @{@"UIAccessibilitySnapshotKeyAttributes":owner, @"UIAccessibilitySnapshotKeyElement":element,
+               @"UIAccessibilitySnapshotKeyChildren":children, @"UIAccessibilitySnapshotKeyChildrenCount":@(children.count)};
+    }
     return @{@"UIAccessibilitySnapshotKeyAttributes": @{@0: @"UIButton", @6: [NSObject new]}};
   }
   requestedAttributes = options[@"attributes"];
@@ -376,6 +418,8 @@ void *fixtureDlsym(void *handle, const char *symbol)
   if (!strcmp(symbol, "_AXSApplicationAccessibilityEnabled")) return (void *)isEnabled;
   if (!strcmp(symbol, "_AXSApplicationAccessibilitySetEnabled")) return (void *)setEnabled;
   if ([captureScenario isEqual:@"client-missing"] && !strcmp(symbol, "_AXSetRequestingClient")) return NULL;
+  if (!strcmp(symbol, "AXUIElementCopyElementAtPositionWithParams"))
+    return [captureScenario isEqual:@"hit-touch-unavailable"] ? NULL : (void *)copyAtPoint;
   if (!strcmp(symbol, "_AXUIElementCreateAppElementWithPid")) return (void *)createApplication;
   if (!strcmp(symbol, "AXUIElementCopyParameterizedAttributeValue")) return (void *)copyAttribute;
   if (!strcmp(symbol, "_AXSetRequestingClient")) return (void *)setRequestingClient;
@@ -491,6 +535,10 @@ int main(int argc, const char *argv[])
 
     primaryApplication = target;
     if ([scenario hasPrefix:@"hit-"]) {
+      if ([scenario hasPrefix:@"hit-touch-switch"]) {
+        switchChild = [AXElement new];
+        switchChild.pid = [scenario isEqual:@"hit-touch-switch-foreign"] ? 7 : 42;
+      }
       target.frame = system.frame = CGRectMake(0, 0, 400, 800);
       systemApplicationElement = system;
       fixtureWindowFrame = target.frame;
@@ -517,10 +565,15 @@ int main(int argc, const char *argv[])
       else {
         NSDictionary *hit = reply[@"hit"];
         require([reply[@"ok"] isEqual:@YES] && [hit isKindOfClass:NSDictionary.class], reply.description);
-        require([hit[@"node"][@"XC_kAXXCAttributeElementType"] isEqual:@"UIButton"] &&
+        require([hit[@"node"][@"XC_kAXXCAttributeElementType"] isEqual:switchChild ? @"SwiftUI.AccessibilityNode" : @"UIButton"] &&
                 hit[@"node"][@"XC_kAXXCAttributeFrame"] != nil, reply.description);
-        if ([scenario isEqual:@"hit-rot0"]) require(!hit[@"landscape"], reply.description);
+        if ([display.shownOrientation isEqual:@"rot0"]) require(!hit[@"landscape"], reply.description);
         else require([hit[@"landscape"][@"rotation"] isEqual:display.shownOrientation], reply.description);
+        NSString *match = hit[@"touchMatch"];
+        if ([scenario isEqual:@"hit-touch-switch"]) require([match isEqual:@"inner-switch"], reply.description);
+        else if (![scenario hasPrefix:@"hit-touch-"] || [scenario isEqual:@"hit-touch-direct"])
+          require([match isEqual:@"element"], reply.description);
+        else require(!match, reply.description);
         if ([scenario isEqual:@"hit-rot90"]) require(probed.x == 0 && probed.y > 799 && probed.y < 800, reply.description);
         if ([scenario isEqual:@"hit-rot270"]) require(probed.y == 0 && probed.x > 399 && probed.x < 400, reply.description);
       }

@@ -53,11 +53,13 @@ export function verifyDisplayToolchain(selection: DisplayToolchain) {
   }
 }
 
-export async function buildDisplayReader(selection: DisplayToolchain, signal: AbortSignal) {
-  const { developerDir } = selection;
-  const host = createNativeBuildHost((cmd, args, options) =>
+export function simulatorBuildHost({ developerDir }: DisplayToolchain) {
+  return createNativeBuildHost((cmd, args, options) =>
     runAppleToolCommand(cmd, args, { ...options, envOverrides: { DEVELOPER_DIR: developerDir } }),
   );
+}
+export async function buildDisplayReader(selection: DisplayToolchain, signal: AbortSignal) {
+  const host = simulatorBuildHost(selection);
   const deadline = createNativeBuildDeadline(COLD_TOOLCHAIN_PROBE_TIMEOUT_MS + BUILD_MS, signal);
   const root = path.join(findProjectRoot(), 'apple', 'simulator-framebuffer');
   const sourceHash = await fingerprintNativeBuildSource(

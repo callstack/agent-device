@@ -25,6 +25,7 @@ type LandscapeHit = Readonly<{
 }>;
 export type NativeAxHit = Readonly<{
   node: RawSnapshotNode;
+  touchMatch: 'element' | 'inner-switch' | undefined;
   landscape?: LandscapeHit;
 }>;
 
@@ -77,7 +78,12 @@ export function acceptNativeAxHit(
   const [node, extra] = decodeSnapshotBridgeTree(hit.node, { truncated: false }, limits).nodes;
   if (!node?.role || !node.rect || extra)
     throw snapshotSourceError('malformed-tree', 'hit-invalid');
-  return hit.landscape === undefined
-    ? { node }
-    : { node, landscape: readLandscapeHit(hit.landscape) };
+  return {
+    node,
+    touchMatch:
+      hit.touchMatch === 'element' || hit.touchMatch === 'inner-switch'
+        ? hit.touchMatch
+        : undefined,
+    ...(hit.landscape === undefined ? {} : { landscape: readLandscapeHit(hit.landscape) }),
+  };
 }
