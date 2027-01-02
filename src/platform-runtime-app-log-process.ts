@@ -14,11 +14,13 @@ import { decodeAppLogProcessMarker } from '@agent-device/capture-kit';
 import { decodeAppLogLifetimeId } from '@agent-device/capture-kit/app-log-lifetime-id';
 import { appLogResourceStore } from '@agent-device/capture-kit/app-log-durable-resource';
 import type { DeviceIdentity } from '@agent-device/kernel/device';
+import { errorMessage } from '@agent-device/kernel/errors';
 import type { EnvMap } from '@agent-device/kernel/source-value';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { openVerifiedFileForRead } from '@agent-device/host-kit/file';
+import { emitDiagnostic } from '@agent-device/host-kit/diagnostics';
+import { openVerifiedFileForRead, publishFileSync } from '@agent-device/host-kit/file';
 import { runCmdBackground } from '@agent-device/host-kit/command';
 import {
   isProcessAlive,
@@ -206,15 +208,35 @@ async function startAppLogProcess(
   const background = await launch(request.command, signal);
   const child = background.child;
   const waitForWrites = forwardProcessOutput(child, request.output);
+  const firstStdout = new Promise<void>((resolve) => child.stdout?.once('data', () => resolve()));
   const drained = background.wait.finally(waitForWrites);
   // A launch can exit while its PID identity is still being read.
   void drained.catch(() => {});
-  const marker = await publishProcessMarkerOrRollback(root, request.markerPath, background);
-  const wait = drained.finally(() => {
-    if (request.markerPath && marker) clearPublishedMarker(root, request.markerPath, marker);
+  const { markerPath } = request;
+  let marker = await publishProcessMarkerOrRollback(root, markerPath, background);
+  let refreshed = Promise.resolve();
+  if (markerPath) {
+    // `xcrun` and the simctl wrapper exec their tool and write only to stderr before that, so the
+    // first stdout proves that the command line is final.
+    void firstStdout.then(() => {
+      refreshed = refreshPublishedMarker(root, markerPath, marker).then((current) => {
+        marker = current;
+      });
+    });
+  }
+  const wait = drained.finally(async () => {
+    await refreshed;
+    if (markerPath) clearPublishedMarker(root, markerPath, marker);
   });
   const terminate = createManagedProcessTermination(child, wait);
-  return { marker, wait, terminate, [Symbol.asyncDispose]: terminate };
+  return {
+    get marker() {
+      return marker;
+    },
+    wait,
+    terminate,
+    [Symbol.asyncDispose]: terminate,
+  };
 }
 
 async function launchLocalAppLogCommand(
@@ -284,7 +306,7 @@ async function publishProcessMarkerOrRollback(
   root: string,
   markerPath: string | undefined,
   background: ManagedAppLogCommand,
-): Promise<AppLogProcessMarker | undefined> {
+): Promise<AppLogProcessMarker> {
   try {
     const marker = background.child.pid
       ? await resolveProcessMarker(background.child.pid)
@@ -338,14 +360,52 @@ function clearPublishedMarker(
   markerPath: string,
   published: AppLogProcessMarker,
 ): void {
+  if (holdsPublishedMarker(root, markerPath, published)) clearMarker(root, markerPath);
+}
+
+function holdsPublishedMarker(
+  root: string,
+  markerPath: string,
+  published: AppLogProcessMarker,
+): boolean {
   const current = readMarker(root, markerPath);
-  if (
+  return (
     current.status === 'decoded' &&
     current.marker.pid === published.pid &&
     current.marker.startTime === published.startTime &&
     current.marker.command === published.command
-  ) {
-    clearMarker(root, markerPath);
+  );
+}
+
+/**
+ * Republishes the command line of the same process lifetime after an exec. A failed refresh keeps
+ * the earlier marker, which recovery does not match. The marker is useless after a host crash, so
+ * the replacement is atomic but pays for no fsync.
+ */
+async function refreshPublishedMarker(
+  root: string,
+  markerPath: string,
+  published: AppLogProcessMarker,
+): Promise<AppLogProcessMarker> {
+  try {
+    const current = await processMarker(published.pid);
+    if (current?.startTime !== published.startTime || current.command === published.command) {
+      return published;
+    }
+    if (!holdsPublishedMarker(root, markerPath, published)) return published;
+    publishFileSync({
+      destination: requireManagedMarkerPath(root, markerPath),
+      contents: `${JSON.stringify(current)}\n`,
+      mode: 0o600,
+    });
+    return current;
+  } catch (error) {
+    emitDiagnostic({
+      level: 'warn',
+      phase: 'app_log_marker_refresh_failed',
+      data: { pid: published.pid, error: errorMessage(error) },
+    });
+    return published;
   }
 }
 
