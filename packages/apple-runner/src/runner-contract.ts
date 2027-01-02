@@ -256,20 +256,14 @@ export const RUNNER_ERROR_CODES = {
     dispatched: 'no',
     reason: RUNNER_ERROR_REASONS.alertButtonAmbiguous.reason,
   },
-  // An `accept` limited to the launch confirmation found another alert just before activation and
-  // tapped nothing.
+  // The current alert does not match the launch confirmation.
   ALERT_NOT_LAUNCH_CONFIRMATION: { dispatched: 'no' },
-  // Required alert acquisition failed or exhausted its deadline. It establishes no absence and
-  // activates nothing.
+  // The read failed, timed out or found no actionable controls. The alert may still be present.
   ALERT_UNRESOLVED: { dispatched: 'no' },
-  // An `accept` or `dismiss` exhausted its deadline or lost the alert presentation before any
-  // button was activated: the press never went out, so the refusal proves nothing was pressed
-  // (#6131). The runner keeps the deadline and unreadable-presentation wording in its message.
+  // Before dispatch the deadline expired, the alert became unreadable or activation was unsupported.
   ALERT_NOT_ACTIVATED: { dispatched: 'no' },
-  // The one alert activation went out and the confirmation window ended without proving the
-  // alert gone or replacing it: the deadline ran out, or the presentation could not be read.
-  // The press may have landed, so the alert state stays unknown (#6131). Both codes keep their
-  // prior wire spellings and share the prompt-confirm refusal reason the Android tree driver uses.
+  // After dispatch a timeout or unreadable alert leaves the outcome unknown.
+  // Both wire codes share the Android prompt confirmation reason (#6131).
   ALERT_DEADLINE_EXCEEDED: {
     dispatched: 'unknown',
     reason: 'alert-window-expired' satisfies typeof ALERT_REFUSAL_REASONS.windowExpired.reason,
