@@ -16,11 +16,22 @@ public final class ScreenshotPngTest {
   }
 
   static void run() throws Exception {
+    checkEncoderSelection();
     check(1, 1);
     check(257, 513);
     check(513, 257);
     // One noisy 16-row batch exceeds 64 KiB. A final row forces the next setInput.
     if (check(4096, 17) < 2) throw new AssertionError("Expected multiple IDAT chunks");
+  }
+
+  private static void checkEncoderSelection() {
+    int[] pixels = new int[64 * 32];
+    ScreenshotPng.Pixels source =
+        (row, y, rows) -> System.arraycopy(pixels, y * 64, row, 0, rows * 64);
+    for (int y = 0; y < 32; y++) Arrays.fill(pixels, y * 64, y * 64 + 32, 1);
+    if (!ScreenshotPng.hasFlatRuns(64, 32, source)) throw new AssertionError("flat panels");
+    for (int i = pixels.length / 2; i < pixels.length; i++) pixels[i] = i;
+    if (ScreenshotPng.hasFlatRuns(64, 32, source)) throw new AssertionError("detailed lower half");
   }
 
   private static int check(int width, int height) throws Exception {

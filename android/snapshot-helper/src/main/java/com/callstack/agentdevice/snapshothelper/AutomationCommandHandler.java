@@ -418,16 +418,17 @@ final class AutomationCommandHandler {
   }
 
   private static byte[] encodeScreenshot(Bitmap image) {
-    ColorSpace space = Build.VERSION.SDK_INT >= 26 ? image.getColorSpace() : null;
+    ColorSpace space = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? image.getColorSpace() : null;
     if (space != null
         && space.isSrgb()
         && image.getConfig() == Bitmap.Config.ARGB_8888
         && !image.hasAlpha()) {
       int width = image.getWidth();
-      return ScreenshotPng.encode(
-          width,
-          image.getHeight(),
-          (argb, y, rows) -> image.getPixels(argb, 0, width, 0, y, width, rows));
+      ScreenshotPng.Pixels pixels =
+          (argb, y, rows) -> image.getPixels(argb, 0, width, 0, y, width, rows);
+      if (ScreenshotPng.hasFlatRuns(width, image.getHeight(), pixels)) {
+        return ScreenshotPng.encode(width, image.getHeight(), pixels);
+      }
     }
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
     if (!image.compress(Bitmap.CompressFormat.PNG, 100, bytes)) {

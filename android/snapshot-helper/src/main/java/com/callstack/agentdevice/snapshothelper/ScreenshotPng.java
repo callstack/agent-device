@@ -17,6 +17,20 @@ final class ScreenshotPng {
 
   private ScreenshotPng() {}
 
+  // Unfiltered RGB expands photographs on slow links. Sample before choosing either encoder.
+  static boolean hasFlatRuns(int width, int height, Pixels pixels) {
+    int samples = Math.min(16, height);
+    int[] row = new int[width];
+    int budget = samples * width / 8;
+    for (int i = 0; i < samples; i++) {
+      pixels.read(row, (2 * i + 1) * height / (2 * samples), 1);
+      for (int x = 1; x < width; x++) {
+        if (row[x] != row[x - 1] && --budget < 0) return false;
+      }
+    }
+    return true;
+  }
+
   static byte[] encode(int width, int height, Pixels pixels) {
     ByteArrayOutputStream png = new ByteArrayOutputStream(BUFFER_SIZE);
     writeInt(png, 0x89504e47);
