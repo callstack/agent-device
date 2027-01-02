@@ -301,6 +301,7 @@ export async function runSessionCloseTeardown(params: {
         stateDir: sessionStore.resolveDaemonStateDir(),
         shutdownTarget: stopOwed && lifecycle.owner.kind === 'local-family',
         keepsApp:
+          req.flags?.keepApp === true ||
           parentNamesSessionApp ||
           (platformCloseError !== undefined && Boolean(req.positionals?.length)),
       })) ?? {},

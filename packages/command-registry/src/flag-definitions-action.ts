@@ -428,7 +428,8 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     names: ['--keep-app'],
     type: 'boolean',
     usageLabel: '--keep-app',
-    usageDescription: 'close: end the session without stopping the app',
+    usageDescription:
+      'close: end the session without stopping the app; cannot be combined with an app target',
     projectConfig: true,
     recorded: false,
   },

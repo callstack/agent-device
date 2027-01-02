@@ -45,7 +45,10 @@ test('close --keep-app ends the session and stops the helper without stopping th
   const closeApplication = vi.fn<ApplicationLifecycleRuntimeOperations['closeApplication']>(
     async () => {},
   );
-  const { loader } = lifecycleOperationsSpy({ closeApplication });
+  const finalizeApplicationClose = vi.fn<
+    NonNullable<ApplicationLifecycleRuntimeOperations['finalizeApplicationClose']>
+  >(async () => ({}));
+  const { loader } = lifecycleOperationsSpy({ closeApplication, finalizeApplicationClose });
   const platformCleanup = platformResourceCleanupFixture();
 
   const response = await handleSessionCommands({
@@ -70,6 +73,9 @@ test('close --keep-app ends the session and stops the helper without stopping th
 
   expect(response).toMatchObject({ ok: true });
   expect(closeApplication).not.toHaveBeenCalled();
+  expect(finalizeApplicationClose).toHaveBeenCalledWith(
+    expect.objectContaining({ keepsApp: true }),
+  );
   expect(platformCleanup.stopSnapshotHelper).toHaveBeenCalledWith(
     expect.objectContaining({ id: 'emulator-5554' }),
     'local-claim',
@@ -84,7 +90,10 @@ test('plain close still stops the session app when --keep-app is not set', async
   const closeApplication = vi.fn<ApplicationLifecycleRuntimeOperations['closeApplication']>(
     async () => {},
   );
-  const { loader } = lifecycleOperationsSpy({ closeApplication });
+  const finalizeApplicationClose = vi.fn<
+    NonNullable<ApplicationLifecycleRuntimeOperations['finalizeApplicationClose']>
+  >(async () => ({}));
+  const { loader } = lifecycleOperationsSpy({ closeApplication, finalizeApplicationClose });
 
   const response = await handleSessionCommands({
     host: createTestHostEnvironment(),
@@ -121,7 +130,10 @@ test('close <app> --keep-app rejects with INVALID_ARGS and leaves the session op
   const closeApplication = vi.fn<ApplicationLifecycleRuntimeOperations['closeApplication']>(
     async () => {},
   );
-  const { loader } = lifecycleOperationsSpy({ closeApplication });
+  const finalizeApplicationClose = vi.fn<
+    NonNullable<ApplicationLifecycleRuntimeOperations['finalizeApplicationClose']>
+  >(async () => ({}));
+  const { loader } = lifecycleOperationsSpy({ closeApplication, finalizeApplicationClose });
 
   const response = await handleSessionCommands({
     host: createTestHostEnvironment(),
