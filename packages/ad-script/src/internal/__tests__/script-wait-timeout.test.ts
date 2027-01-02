@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
 import { parseReplayScriptDetailed } from '../script.ts';
+import { formatPortableActionLine } from '../script-formatting.ts';
+import { resolveReplayAction } from '../vars.ts';
 
 test('wait reads unquoted --timeout as trailing budget and preserves quoted text', () => {
   const unquoted = parseReplayScriptDetailed('wait text OTP --timeout 20000\n').actions;
@@ -44,4 +46,23 @@ wait --scope Cart text "--raw" --timeout 5000`);
       [['text', '--raw', '5000'], { snapshotScope: 'Cart' }],
     ],
   );
+});
+
+test('a variable can name a wait keyword without turning its timeout into an operand', () => {
+  const loc = { file: 'test.ad', line: 7 };
+  for (const prefix of ['wait ${MODE:-stable}', 'wait absent ${MODE:-text}']) {
+    const step = parseReplayScriptDetailed(`${prefix} --timeout 5000`).actions[0]!;
+    const saved = parseReplayScriptDetailed(formatPortableActionLine(step)).actions[0]!;
+    assert.throws(() => resolveReplayAction(saved, { values: {} }, loc), {
+      code: 'INVALID_ARGS',
+      message: /line 7/,
+    });
+    const positional = parseReplayScriptDetailed(`${prefix} 5000`).actions[0]!;
+    const resolved = resolveReplayAction(positional, { values: {} }, loc);
+    assert.equal(resolved.positionals.at(-1), '5000');
+  }
+  const step = parseReplayScriptDetailed('wait ${TARGET} --raw --timeout 5000').actions[0]!;
+  const resolved = resolveReplayAction(step, { values: { TARGET: 'id=save' } }, loc);
+  assert.deepEqual(resolved.positionals, ['id=save', '5000']);
+  assert.deepEqual(resolved.flags, { snapshotRaw: true });
 });

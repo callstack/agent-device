@@ -435,6 +435,9 @@ export function appendRuntimeActionScriptArgs(
 export function appendGenericActionScriptArgs(parts: string[], action: SessionAction): void {
   for (const [index, token] of action.positionals.entries()) {
     const value = action.command === 'wait' ? stripWaitRefGeneration(token, index) : token;
+    if (action.flags.waitTimeoutFromFlag && index === action.positionals.length - 1) {
+      parts.push('--timeout');
+    }
     parts.push(formatScriptArg(value));
   }
   for (const [token, key, kind] of RECORDED_SCRIPT_FLAGS.get(action.command) ?? []) {

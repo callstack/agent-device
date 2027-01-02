@@ -23,6 +23,8 @@ export type SessionAction = {
     snapshotDepth?: number;
     snapshotScope?: string;
     snapshotRaw?: boolean;
+    /** The last wait positional came from --timeout and must stay a budget after interpolation. */
+    waitTimeoutFromFlag?: true;
     launchArgs?: string[];
     saveScript?: boolean | string;
     noRecord?: boolean;

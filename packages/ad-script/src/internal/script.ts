@@ -528,15 +528,26 @@ function parseReplayWaitArgs(args: string[], quoted: readonly boolean[], lineNum
   const parsed = parseReplayCommandFlags('wait', nextArgs, nextQuoted);
   if (timeoutMs === undefined) return parsed;
 
-  const missing = missingWaitOperand(parsed.positionals);
+  assertWaitTimeoutOperands(parsed.positionals, lineNumber);
+  const [target, second] = parsed.positionals;
+  if (target?.includes('${') || (target === 'absent' && second?.includes('${'))) {
+    parsed.flags.waitTimeoutFromFlag = true;
+  }
+  parsed.positionals.push(timeoutMs);
+  return parsed;
+}
+
+export function assertWaitTimeoutOperands(
+  positionals: readonly string[],
+  lineNumber: number,
+): void {
+  const missing = missingWaitOperand(positionals);
   if (missing) {
     throw new AppError(
       'INVALID_ARGS',
       `wait on line ${lineNumber} requires ${missing} when using --timeout.`,
     );
   }
-  parsed.positionals.push(timeoutMs);
-  return parsed;
 }
 
 function missingWaitOperand([target, second, third]: readonly string[]): string | undefined {
