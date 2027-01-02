@@ -675,9 +675,13 @@ static Outcome sendContact(void) {
     }
     NSString *turn = plan[@"rotation"] ?: @"rot0";
     if (plan[@"alert"]) {
+      Position point = points[0].positions[0];
+      id button = matchingDialogButton(plan, screen, point);
+      // The final receiver window includes the live hit, not the dialog tree walk.
       double expiry = nowMs() + kFrontReadLimitMs;
       if (!order.receiverDeadline || expiry < order.receiverDeadline) order.receiverDeadline = expiry;
-      if (matchesDialog(plan, screen, points[0].positions[0])) turn = plan[@"choice"][@"observation"][@"rotation"];
+      if (button && [button isEqual:receiverAtPoint(CGPointMake(point.x, point.y))])
+        turn = plan[@"choice"][@"observation"][@"rotation"];
       else turn = nil;
     }
     if (!turn) outcome.failure = fail(@"alert-changed", @"the alert or its button changed before dispatch");

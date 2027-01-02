@@ -91,7 +91,7 @@ function setup(
     { hitTest, captureForegroundOwner },
     new AbortController().signal,
   );
-  return { ...binding, hitTest, captureForegroundOwner };
+  return { ...binding, hitTest, captureForegroundOwner, snapshot };
 }
 
 test('a selector press consumes one matching receiver, then checks again after sender preparation', async () => {
@@ -516,4 +516,44 @@ test('edits recheck the field at its center after the sender is ready', async ()
   b.hitTest.mockResolvedValueOnce(matchedHit);
   await expect(edit()).rejects.toMatchObject(refused);
   expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('Back requires an app session before reading the navigation bar', async () => {
+  const b = setup();
+  for (const input of [
+    {},
+    { options: { appBundleId: 'com.apple.springboard' } },
+    { options: { appBundleId }, execution: { surface: 'springboard' as const } },
+  ]) {
+    await expect(b.system.back(input)).rejects.toMatchObject(refused);
+  }
+  expect(b.captureForegroundOwner).not.toHaveBeenCalled();
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test('Back checks the bar button twice before sending exactly one contact', async () => {
+  const bar = { ...node, type: 'NavigationBar', identifier: 'Details' };
+  const back = {
+    ...node,
+    index: 1,
+    parentIndex: 0,
+    identifier: 'BackButton',
+    role: 'UIAccessibilityBackButtonElement',
+    label: 'Inbox',
+  };
+  const b = setup({ nodes: [bar, back] }, { node: back, touchMatch: 'element' });
+  const root = setup({ nodes: [{ ...bar, identifier: 'Inbox' }] });
+  b.captureForegroundOwner.mockResolvedValueOnce(b.snapshot).mockResolvedValue(root.snapshot);
+  await b.system.back({ options: { appBundleId } });
+  expect(b.hitTest).toHaveBeenCalledTimes(2);
+  expect(delivered).toHaveBeenCalledOnce();
+  expect(sendSimulatorContact).toHaveBeenCalledWith(
+    expect.objectContaining({
+      expectedPid: 13,
+      points: [
+        { x: 195, y: 125, ms: 0 },
+        { x: 195, y: 125, ms: 20 },
+      ],
+    }),
+  );
 });

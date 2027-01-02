@@ -150,19 +150,19 @@ static id readDialog(NSString *bundle, CGSize screen, NSMutableArray *targets) {
   return readDialogTree(bundle, screen, targets, attributes);
 }
 
-static BOOL matchesDialog(NSDictionary *plan, CGSize screen, Position point) {
+static id matchingDialogButton(NSDictionary *plan, CGSize screen, Position point) {
   NSMutableArray *targets = [NSMutableArray array];
   NSDictionary *choice = plan[@"choice"];
   id current = readDialog(plan[@"alert"], screen, targets);
   if (![current isKindOfClass:NSDictionary.class] || ![current isEqual:choice[@"observation"]] ||
-      ![current[@"pid"] isEqual:plan[@"expectedPid"]]) return NO;
+      ![current[@"pid"] isEqual:plan[@"expectedPid"]]) return nil;
   NSArray *buttons = current[@"buttons"];
   id match = nil;
   for (NSUInteger i = 0; i < buttons.count; i++) {
     NSDictionary *button = buttons[i];
     if (![button[@"label"] isEqual:choice[@"label"]]) continue;
-    if (match || point.x != [button[@"x"] doubleValue] || point.y != [button[@"y"] doubleValue]) return NO;
+    if (match || point.x != [button[@"x"] doubleValue] || point.y != [button[@"y"] doubleValue]) return nil;
     match = targets[i];
   }
-  return match && [match isEqual:receiverAtPoint(CGPointMake(point.x,point.y))];
+  return match;
 }
