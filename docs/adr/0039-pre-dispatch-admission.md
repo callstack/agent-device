@@ -64,7 +64,7 @@ A refusal before any send reports `dispatched: no`. A failure after a send repor
 - **Path declarations alone.** Declaring order and cost in ADR 0011 shows the gaps but keeps two wait loops and two target matchers on the press path.
 - **A fused native tap-if-authorized as the readiness design.** It can shorten the gap between read and tap on iOS. It does not help waiting on other platforms, and element hittability still does not prove that the point receives the input. It stays a separate optimization, adopted only when measured.
 - **XCTest `isHittable` as the receiver read.** It resolves the element through a query over the app's tree, so the app's main thread works in proportion to the tree. On an iPhone 17 simulator (N=12, [#5370](https://github.com/callstack/agent-device/pull/5370)), it added 29 to 215 ms of app CPU per press. The hit test added 0.8 to 5.4 ms. `isHittable` also stayed true for a SwiftUI `List` button under a cover without its own accessibility element in the same hosting view ([#5981](https://github.com/callstack/agent-device/issues/5981)).
-- **The AXRuntime hit test.** It skips views that are not accessibility elements, so it reads through a plain overlay.
+- **The AXRuntime hit test as proof of touch delivery.** The local Simulator bridge can identify the accessibility element at a point in the verified app process. A plain overlay can intercept the touch while this read still names the element underneath. The read alone cannot authorize dispatch or replace the runner's receiver check.
 - **One more check for each new bug.** This is the current pattern; the paths keep drifting apart.
 
 ## Consequences and open gaps

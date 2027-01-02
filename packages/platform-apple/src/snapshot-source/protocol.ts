@@ -22,6 +22,8 @@ export const SNAPSHOT_SOURCE_WIRE_KEYS = Object.freeze([
   'simulatorUdid',
   'expectedProcessStartTime',
   'requireFullScreenWindow',
+  'x',
+  'y',
 ] as const);
 
 export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
@@ -41,6 +43,7 @@ export const SNAPSHOT_SOURCE_RESPONSE_KEYS = Object.freeze([
   'surfaceHostExecutable',
   'processStartTime',
   'windowGeometry',
+  'hit',
 ] as const);
 
 export const SNAPSHOT_SOURCE_ATTRIBUTE_KEYS = Object.freeze([
