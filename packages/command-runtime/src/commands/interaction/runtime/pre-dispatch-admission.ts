@@ -244,6 +244,8 @@ async function awaitRest(
   }
 }
 
+type ReceiverCheck = ResolvedInteractionTarget & { toggleOwner?: SnapshotNode };
+
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
@@ -254,7 +256,7 @@ type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' 
 function receiversToConfirm(
   resolved: ResolvedInteractionTarget,
   tap: boolean | undefined,
-): ResolvedInteractionTarget[] {
+): ReceiverCheck[] {
   if (!tap || resolved.kind === 'point' || !resolved.node || !resolved.preAction) return [resolved];
   const innerSwitch = innerSwitchOf(resolved.node);
   if (!innerSwitch) return [resolved];
@@ -262,8 +264,44 @@ function receiversToConfirm(
   if (own.kind !== 'resolved') return [resolved];
   return [
     { ...resolved, point: own.point },
-    { ...resolved, node: innerSwitch },
+    { ...resolved, node: innerSwitch, toggleOwner: resolved.node },
   ];
+}
+
+/**
+ * Whether the hit at the switch is the named SwiftUI Toggle around it. iOS can report that Toggle at
+ * both of its points, and a touch at the switch then still flips it.
+ */
+function isEnclosingToggle(
+  receiver: TouchReceiverElement,
+  toggleOwner: SnapshotNode | undefined,
+): boolean {
+  return (
+    toggleOwner !== undefined &&
+    receiver.type === 'Switch' &&
+    isNamedToggle(toggleOwner) &&
+    hasReceiverIdentity(receiver, toggleOwner) &&
+    areCapturedRectsAtSamePosition(receiver.rect, toggleOwner.rect)
+  );
+}
+
+// Without an identifier, a label that only repeats the value is no name.
+function isNamedToggle(node: SnapshotNode): boolean {
+  if (normalizeReceiverText(node.identifier)) return true;
+  const label = normalizeReceiverText(node.label);
+  return (
+    node.role === 'SwiftUI.AccessibilityNode' &&
+    label !== '' &&
+    label !== normalizeReceiverText(node.value)
+  );
+}
+
+// An identifier decides alone. A receiver that reports none is matched by label.
+function hasReceiverIdentity(receiver: TouchReceiverElement, node: SnapshotNode): boolean {
+  const identifier = normalizeReceiverText(receiver.identifier);
+  if (identifier) return identifier === normalizeReceiverText(node.identifier);
+  const label = normalizeReceiverText(receiver.label);
+  return label !== '' && label === normalizeReceiverText(node.label);
 }
 
 /**
@@ -275,7 +313,7 @@ async function refuseUnreachedTarget(
   runtime: AgentDeviceRuntime,
   options: AdmissionOptions,
   action: ResolveInteractionTargetParams['action'],
-  resolved: ResolvedInteractionTarget,
+  resolved: ReceiverCheck,
   read: <T>(
     read: (signal: AbortSignal | undefined) => Promise<T>,
     until?: 'deadline',
@@ -302,6 +340,7 @@ async function refuseUnreachedTarget(
   );
   if (verdict.kind === 'target' || verdict.kind === 'inapplicable') return;
   if (verdict.kind === 'other') {
+    if (isEnclosingToggle(verdict.receiver, resolved.toggleOwner)) return;
     const error = otherReceiverRefusal(resolved, node, point, action, verdict.receiver);
     if (error) throw error;
     return;

@@ -293,3 +293,75 @@ test.each([
   await device.interactions.click(selector('id=wifi'), { session: 'default', ...options });
   assert.deepEqual(taps, [point]);
 });
+
+test.each([
+  { name: 'the enclosing Toggle', change: {}, accepted: true },
+  { name: 'a renamed Toggle', change: { label: 'New' }, accepted: true },
+  { name: 'a Toggle read without its label', change: { label: undefined }, accepted: true },
+  {
+    name: 'a Toggle read without its identifier',
+    change: { identifier: undefined, label: ' Wi-Fi ' },
+    accepted: true,
+  },
+  {
+    name: 'a renamed Toggle without an identifier',
+    change: { identifier: undefined, label: 'New' },
+    accepted: false,
+  },
+  {
+    name: 'a Toggle without a name',
+    change: { identifier: undefined, label: undefined },
+    accepted: false,
+  },
+  { name: 'another identifier', change: { identifier: 'other' }, accepted: false },
+  { name: 'a shifted row', change: { rect: { ...ROW, y: ROW.y + 20 } }, accepted: false },
+  { name: 'a covering button', change: { type: 'Button' }, accepted: false },
+])(
+  'the second hit on $name requires the same switch identity and frame',
+  async ({ change, accepted }) => {
+    const receiver = { type: 'Switch', identifier: 'wifi', label: 'Wi-Fi', rect: ROW, ...change };
+    const { device, taps } = pressDevice(simulatorSnapshot(listTree(toggle({}))), {
+      probeTouchReceiver: async (_context, { point }) =>
+        point.x === ROW_CENTER.x ? { kind: 'target' } : { kind: 'other', receiver },
+    });
+    const result = device.interactions.press(selector('id=wifi'), { session: 'default' });
+    if (accepted) await result;
+    else
+      await assert.rejects(
+        result,
+        ({ details }: AppError) =>
+          details?.reason === 'target_covered' && details.dispatched === 'no',
+      );
+    assert.deepEqual(taps, accepted ? [ON_SWITCH] : []);
+  },
+);
+
+test.each([
+  { name: 'same row', change: {}, accepted: true },
+  { name: 'different label', change: { label: 'Bluetooth' }, accepted: false },
+  { name: 'new identifier', change: { identifier: 'overlay' }, accepted: false },
+  { name: 'same label elsewhere', change: { rect: SWITCH }, accepted: false },
+])(
+  'a label-only SwiftUI Toggle requires the same owner at the switch ($name)',
+  async ({ change, accepted }) => {
+    const tree = listTree(toggle({}));
+    const owner = { ...tree[3]!, role: 'SwiftUI.AccessibilityNode', identifier: undefined };
+    tree[3] = owner;
+    const { device, nodes, taps } = pressDevice(simulatorSnapshot(tree), {
+      probeTouchReceiver: async (_context, { point }) =>
+        point.x === ROW_CENTER.x
+          ? { kind: 'target' }
+          : { kind: 'other', receiver: { type: 'Switch', label: 'Wi-Fi', rect: ROW, ...change } },
+    });
+    const row = nodes.find((n) => n.type === 'Switch' && n.label === 'Wi-Fi')!;
+    const result = device.interactions.press(ref(`@${row.ref}`), { session: 'default' });
+    if (accepted) await result;
+    else
+      await assert.rejects(
+        result,
+        ({ details }: AppError) =>
+          details?.reason === 'target_covered' && details.dispatched === 'no',
+      );
+    assert.deepEqual(taps, accepted ? [ON_SWITCH] : []);
+  },
+);
