@@ -8,6 +8,7 @@ agent-device is the agent's hands, eyes, and evidence collector. The calling age
 
 - Verify behavior in a running app instead of reasoning only from source code, tests, or screenshots.
 - Explore UI flows on simulators, emulators, physical devices, desktop apps, and TV targets.
+- For one hosted iOS simulator or Android emulator, use [cloud-mobile](https://agent-device.dev/docs/agent-setup#give-a-cloud-agent-a-mobile-device). If no suitable local device is available, ask before switching to cloud. Respect local-only requests.
 - If the user requests parallel iOS or Android testing, use [swarm-verify](https://agent-device.dev/docs/agent-setup#test-apps-in-parallel). Prefer local devices. Assign one journey per device. Ask before switching to paid cloud devices, signing in, uploading a build or booking.
 - [Compare hosted iOS simulators and Android emulators](https://router.agent-device.dev/providers) by price per minute, 7-day median time to connect, isolation and capabilities. The comparison does not show live availability.
 - To [test an iOS app from Linux](https://agent-device.dev/docs/device-clouds#capture-an-ios-app-screenshot-for-a-pull-request), use a simulator build (.app) from macOS. The simulator runs on a remote Mac. A physical-device IPA won’t run there.
