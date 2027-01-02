@@ -6939,6 +6939,7 @@ These reasons can come from more than one command.
 | `limrun_download_too_large`          | The download body is larger than the byte budget, so the transfer stopped.                                              |
 | `limrun_download_endpoint_blocked`   | An authenticated download requires HTTPS on the instance origin.                                                        |
 | `limrun_instance_command_failed`     | The instance refused or could not answer the command; its text, with this session’s credential removed, is the message. |
+| `limrun_proxy_failed`                | The connection to the instance failed at the proxy: its setting is not valid, or its answer was not.                    |
 | `limrun_file_response_invalid`       | The instance returned an unreadable JSON reply for a simulator file operation.                                          |
 | `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure.                      |
 | `limrun_perf_app_not_running`        | The app has no process on the instance, so there is nothing to sample.                                                  |
@@ -6951,23 +6952,23 @@ These reasons can come from more than one command.
 
 ### Limrun provider
 
-| Reason                                 | Meaning                                                                                         |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `limrun_adb_tunnel_cleaned_up`         | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it.           |
-| `limrun_instance_unreachable`          | The instance stopped answering, so its app state cannot be read.                                |
-| `limrun_attach_unanswered`             | An existing Android instance did not answer in time, most likely because it was stopped.        |
-| `limrun_egress_empty_entry`            | The –provider-egress-hosts list has an empty entry, such as a doubled or trailing comma.        |
-| `limrun_egress_too_many_domains`       | The –provider-egress-hosts list names more than 64 domains, the destination tunnel’s limit.     |
-| `limrun_egress_with_capture`           | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
-| `limrun_egress_hosts_changed`          | The lease already routes, or is opening a route for, another –provider-egress-hosts list.       |
-| `limrun_egress_invalid_hosts`          | The destination tunnel refused an entry of the –provider-egress-hosts list as a host.           |
-| `limrun_egress_route_failed`           | The destination tunnel for the egress route could not be opened.                                |
-| `limrun_instance_delete_unconfirmed`   | A release could not confirm Limrun deleted the instance, so it may still be billed.             |
-| `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation.          |
-| `limrun_lease_not_live`                | The lease holds no live session, so the command that addresses it has nothing to act on.        |
-| `limrun_runtime_shut_down`             | This runtime is shut down, so it refuses to allocate a lease into it.                           |
-| `limrun_app_sync_retired`              | The app-sync session of this lease has ended, so no further sync runs on it.                    |
-| `limrun_app_sync_failed`               | App sync or local cache maintenance failed; check the device for the app before retrying.       |
+| Reason                                 | Meaning                                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `limrun_adb_tunnel_cleaned_up`         | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it.                        |
+| `limrun_instance_unreachable`          | The instance stopped answering, so its app state cannot be read.                                             |
+| `limrun_attach_unanswered`             | An existing Android instance refused or did not answer a new connection, most likely because it was stopped. |
+| `limrun_egress_empty_entry`            | The –provider-egress-hosts list has an empty entry, such as a doubled or trailing comma.                     |
+| `limrun_egress_too_many_domains`       | The –provider-egress-hosts list names more than 64 domains, the destination tunnel’s limit.                  |
+| `limrun_egress_with_capture`           | Egress routing and network capture were both asked for; an instance has one destination tunnel.              |
+| `limrun_egress_hosts_changed`          | The lease already routes, or is opening a route for, another –provider-egress-hosts list.                    |
+| `limrun_egress_invalid_hosts`          | The destination tunnel refused an entry of the –provider-egress-hosts list as a host.                        |
+| `limrun_egress_route_failed`           | The destination tunnel for the egress route could not be opened.                                             |
+| `limrun_instance_delete_unconfirmed`   | A release could not confirm Limrun deleted the instance, so it may still be billed.                          |
+| `limrun_lease_released_mid_allocation` | The lease was released while its instance was still being prepared for the allocation.                       |
+| `limrun_lease_not_live`                | The lease holds no live session, so the command that addresses it has nothing to act on.                     |
+| `limrun_runtime_shut_down`             | This runtime is shut down, so it refuses to allocate a lease into it.                                        |
+| `limrun_app_sync_retired`              | The app-sync session of this lease has ended, so no further sync runs on it.                                 |
+| `limrun_app_sync_failed`               | App sync or local cache maintenance failed; check the device for the app before retrying.                    |
 
 ### Macos helper
 
@@ -7825,7 +7826,7 @@ Limrun ends an instance after its inactivity timeout, which an idle session can 
 Two timers can end an idle Limrun session.
 
 * The session lease. Each command that uses the lease renews it for five minutes. After five minutes without such a command the lease expires, and the daemon ends the session. The next command that uses the lease allocates a new lease, and the app you opened is not restored.
-* The Limrun instance. An instance that agent-device creates ends after five minutes without activity, the same window as the lease. An instance you attach to keeps the inactivity timeout it was created with. When a created instance ends, the next command reports why it ended. Run `install` again to start a new instance and reinstall the app, then run `open`. For an attached instance, replace its connection details before you open again. If an attached or booked Android instance does not answer a new connection within 45 seconds, a device command fails with `limrun_attach_unanswered`, because the instance was most likely stopped. `connect limrun` then reports that instance access failed. agent-device reports an attached instance as ended only after its connection is closed for good. If the instance ends while the connection is still reconnecting, the lease ends when its five-minute window expires.
+* The Limrun instance. An instance that agent-device creates ends after five minutes without activity, the same window as the lease. An instance you attach to keeps the inactivity timeout it was created with. When a created instance ends, the next command reports why it ended. Run `install` again to start a new instance and reinstall the app, then run `open`. For an attached instance, replace its connection details before you open again. If an attached or booked Android instance refuses a new connection or does not answer it, a device command fails with `limrun_attach_unanswered`, because the instance was most likely stopped. `connect limrun` then reports that instance access failed. agent-device reports an attached instance as ended only after its connection is closed for good. If the instance ends while the connection is still reconnecting, the lease ends when its five-minute window expires.
 
 `LIMRUN_KEEP_ALIVE` keeps the instance running past five minutes. It does not renew the lease.
 
