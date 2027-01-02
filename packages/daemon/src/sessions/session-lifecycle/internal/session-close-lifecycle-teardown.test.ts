@@ -470,3 +470,155 @@ test('close --shutdown tells the platform that shutdown was requested', async ()
   );
   expect(finalizations).toEqual([expect.objectContaining({ shutdownTarget: true })]);
 });
+
+const ANDROID_EMULATOR: DeviceInfo = {
+  platform: 'android',
+  id: 'emulator-5554',
+  name: 'Pixel_9_API_35',
+  kind: 'emulator',
+  booted: true,
+};
+
+test('close --keep-app ends the session and keeps the app running', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'android-keep-app';
+  publishSession(sessionStore, sessionName, ANDROID_EMULATOR, {
+    appBundleId: 'com.google.android.deskclock',
+  });
+
+  const { response, finalizations, platformResourceCleanup } = await closeSession({
+    sessionStore,
+    sessionName,
+    retainExecutionHost: false,
+    flags: { keepApp: true },
+  });
+
+  expect(response).toMatchObject({ ok: true });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(finalizations).toEqual([expect.objectContaining({ keepsApp: true })]);
+  expect(platformResourceCleanup.stopSnapshotHelper).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'emulator-5554' }),
+    'local-claim',
+  );
+  expect(sessionStore.get(sessionName)).toBeUndefined();
+});
+
+test('plain close still stops the session app when --keep-app is not set', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'android-plain-close';
+  publishSession(sessionStore, sessionName, ANDROID_EMULATOR, {
+    appBundleId: 'com.google.android.deskclock',
+  });
+
+  const { response } = await closeSession({
+    sessionStore,
+    sessionName,
+    retainExecutionHost: false,
+    flags: {},
+  });
+
+  expect(response).toMatchObject({ ok: true });
+  expect(mockDispatch).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'emulator-5554' }),
+    'close',
+    ['com.google.android.deskclock'],
+    undefined,
+    expect.any(Object),
+  );
+  expect(sessionStore.get(sessionName)).toBeUndefined();
+});
+
+test('close --keep-app keeps a device this session booted running and warns', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'android-keep-app-booted';
+  publishSession(sessionStore, sessionName, ANDROID_EMULATOR, {
+    appBundleId: 'com.google.android.deskclock',
+    bootOwnership: 'proved',
+  });
+
+  const { response, finalizations, platformResourceCleanup } = await closeSession({
+    sessionStore,
+    sessionName,
+    retainExecutionHost: false,
+    flags: { keepApp: true },
+  });
+
+  expect(response).toMatchObject({
+    ok: true,
+    data: {
+      warnings: expect.arrayContaining([
+        expect.stringContaining('--keep-app keeps the app and device running'),
+      ]),
+    },
+  });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(platformResourceCleanup.retainExecutionHostAfterClose).toHaveBeenCalledWith(
+    expect.objectContaining({ shutdownRequested: false }),
+  );
+  expect(finalizations).toEqual([
+    expect.objectContaining({ keepsApp: true, shutdownTarget: false }),
+  ]);
+  expect(sessionStore.get(sessionName)).toBeUndefined();
+});
+
+test('close <app> --keep-app rejects with INVALID_ARGS and leaves the session open', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'android-keep-app-positional';
+  publishSession(sessionStore, sessionName, ANDROID_EMULATOR, {
+    appBundleId: 'com.google.android.deskclock',
+  });
+
+  const { response } = await closeSession({
+    sessionStore,
+    sessionName,
+    retainExecutionHost: false,
+    positionals: ['com.google.android.deskclock'],
+    flags: { keepApp: true },
+  });
+
+  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS' } });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(sessionStore.get(sessionName)).toBeDefined();
+});
+
+test('close --keep-app --shutdown rejects with INVALID_ARGS and leaves the session open', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'android-keep-app-shutdown';
+  publishSession(sessionStore, sessionName, ANDROID_EMULATOR, {
+    appBundleId: 'com.google.android.deskclock',
+  });
+
+  const { response } = await closeSession({
+    sessionStore,
+    sessionName,
+    retainExecutionHost: false,
+    flags: { keepApp: true, shutdown: true },
+  });
+
+  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS' } });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(sessionStore.get(sessionName)).toBeDefined();
+});
+
+test('close --keep-app rejects web sessions with INVALID_ARGS and leaves the session open', async () => {
+  const sessionStore = makeSessionStore();
+  const sessionName = 'web-keep-app';
+  publishSession(sessionStore, sessionName, {
+    platform: 'web',
+    id: 'web-1',
+    name: 'Browser',
+    kind: 'device',
+    booted: true,
+  });
+
+  const { response } = await closeSession({
+    sessionStore,
+    sessionName,
+    retainExecutionHost: false,
+    flags: { keepApp: true },
+  });
+
+  expect(response).toMatchObject({ ok: false, error: { code: 'INVALID_ARGS' } });
+  expect(mockDispatch).not.toHaveBeenCalled();
+  expect(sessionStore.get(sessionName)).toBeDefined();
+});

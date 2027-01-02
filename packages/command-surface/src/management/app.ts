@@ -101,7 +101,9 @@ const closeCommandMetadata = defineFieldCommandMetadata(
     shutdown: booleanField(
       'Shutdown the session/device where supported, even one this session did not boot.',
     ),
-    keepApp: booleanField('End the session without stopping the app.'),
+    keepApp: booleanField(
+      'End the session without stopping the app. The app runs only as long as its device; a cloud device can end with the session.',
+    ),
     saveScript: jsonSchemaField<boolean | string>({
       oneOf: [booleanSchema(), stringSchema()],
     }),

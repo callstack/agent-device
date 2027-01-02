@@ -19,6 +19,7 @@ import type { OrdinaryCloseScript } from './session-close-script.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { ownsBootStop, SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
+import { isWebSession } from '../../web-session-names.ts';
 import {
   reportSessionCleanupFailures,
   runIsolatedSessionCleanup,
@@ -29,27 +30,54 @@ import type { PlatformResourceCleanup } from '../../../core/platform-resource-cl
 import { requiresRuntimeHintsClear, runtimeHintsClearInput } from '../../session-runtime.ts';
 import type { CloseRuntime } from './session-close-runtime-admission.ts';
 
+export type PlatformCloseDecision =
+  | Readonly<{ action: 'close'; positionals: string[] }>
+  | Readonly<{ action: 'keep'; reason: 'keep-app' | 'attached' | 'parent-names-app' | 'none' }>;
+
+/**
+ * The one decision for whether a close stops or keeps the app, and why. A close without an app
+ * closes the session app, the way `close <app>` does (#4684). A web session always dispatches,
+ * with no app. A native session that never opened an app has nothing to close.
+ */
+export function decidePlatformClose(
+  req: DaemonRequest,
+  session: SessionState,
+  parentNamesSessionApp: boolean,
+): PlatformCloseDecision {
+  if (req.positionals && req.positionals.length > 0) {
+    return { action: 'close', positionals: req.positionals };
+  }
+  if (req.flags?.keepApp) return { action: 'keep', reason: 'keep-app' };
+  if (isWebSession(session)) return { action: 'close', positionals: [] };
+  // An attached app was running before the session bound it, so a bare close leaves it running.
+  if (session.appProvenance === 'attached') return { action: 'keep', reason: 'attached' };
+  // #5774: a verified live parent on this device still names this session's app, so a bare close
+  // leaves it running for the parent's record, the way an attached app stays running.
+  if (parentNamesSessionApp) return { action: 'keep', reason: 'parent-names-app' };
+  return session.appBundleId
+    ? { action: 'close', positionals: [session.appBundleId] }
+    : { action: 'keep', reason: 'none' };
+}
+
 export type PlatformCloseDispatcher = (params: {
   req: DaemonRequest;
   session: SessionState;
   logPath: string;
   lifecycle: CloseRuntime;
-  /**
-   * #5774: the verified live parent still names this session's app on this device. The caller
-   * resolves it at the dispatch site, against the `session` this call carries.
-   */
-  parentNamesSessionApp: boolean;
+  platformClose: PlatformCloseDecision;
 }) => Promise<unknown>;
 
 /**
  * #4162/#4585/#4791: why a plain close did not request the implicit stop — the policy denies
- * `device-shutdown`, the device claim could not be verified, the launched process is gone or
- * cannot be verified, or the platform said its own boot step never booted the device. Absence
- * means the stop was requested or never owed; the close itself succeeded in every case.
+ * `device-shutdown`, the device claim could not be verified, `--keep-app` keeps the app and device
+ * running, the launched process is gone or cannot be verified, or the platform said its own boot
+ * step never booted the device. Absence means the stop was requested or never owed; the close
+ * itself succeeded in every case.
  */
 export type ImplicitShutdownWithheldReason =
   | 'denied-by-policy'
   | 'claim-lost'
+  | 'keep-app'
   | (typeof CLOSE_BOOT_OWNER_UNVERIFIED_REASONS)['bootOwnerUnverified']['reason']
   | 'launched-process-gone'
   | 'launched-process-unverified';
@@ -92,6 +120,7 @@ export type SessionCloseTeardownResult = Readonly<{
 async function decideDeviceStopOnClose(params: {
   env: EnvMap;
   explicitShutdown: boolean;
+  keepApp: boolean;
   session: SessionState;
   localFamily: boolean;
   deviceShutdownDenied: boolean;
@@ -107,6 +136,9 @@ async function decideDeviceStopOnClose(params: {
   }
   if (params.explicitShutdown || !ownsBootStop(session.bootOwnership) || !params.localFamily) {
     return { shutdownRequested: params.explicitShutdown };
+  }
+  if (params.keepApp) {
+    return { shutdownRequested: false, implicitShutdownWithheld: 'keep-app' };
   }
   const claimRenewal = await renewDeviceClaim(session.deviceClaim, params.env);
   if (claimRenewal.status === 'lost') {
@@ -225,6 +257,7 @@ export async function runSessionCloseTeardown(params: {
   const deviceStop = await decideDeviceStopOnClose({
     env: params.env,
     explicitShutdown: req.flags?.shutdown === true,
+    keepApp: req.flags?.keepApp === true,
     session,
     localFamily: lifecycle.owner.kind === 'local-family',
     deviceShutdownDenied: params.deviceShutdownDenied === true,
@@ -259,6 +292,7 @@ export async function runSessionCloseTeardown(params: {
   // #5774: the hold resolves here, against the record the resource stops above re-read —
   // not from an earlier read of the close.
   const parentNamesSessionApp = verifiedParentNamesSessionApp({ req, ref, session, sessionStore });
+  const platformClose = decidePlatformClose(req, session, parentNamesSessionApp);
   const platformCloseError = repairArmed
     ? undefined
     : await dispatchTargetedPlatformClose({
@@ -266,7 +300,7 @@ export async function runSessionCloseTeardown(params: {
         session,
         logPath,
         lifecycle,
-        parentNamesSessionApp,
+        platformClose,
       });
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
   if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
@@ -301,9 +335,9 @@ export async function runSessionCloseTeardown(params: {
         stateDir: sessionStore.resolveDaemonStateDir(),
         shutdownTarget: stopOwed && lifecycle.owner.kind === 'local-family',
         keepsApp:
-          req.flags?.keepApp === true ||
-          parentNamesSessionApp ||
-          (platformCloseError !== undefined && Boolean(req.positionals?.length)),
+          platformClose.action === 'keep'
+            ? platformClose.reason === 'keep-app' || platformClose.reason === 'parent-names-app'
+            : platformCloseError !== undefined && Boolean(req.positionals?.length),
       })) ?? {},
   );
   // The platform has asked the emulator it owns to shut down; this is where this session checks the

@@ -524,7 +524,9 @@ async function finalizeAppleApplicationClose(
     // stops one whose last exchange reported main-thread work still draining, so `close` never pools
     // a stalled process back out to the next `open` (#2552). Awaited so the lease is released first.
     await host.appleApplications.releaseRunnerOnClose(device.id, { retain: input.retainRunner });
-    await host.appleApplications.dismissCloseAlerts(device, input).catch(() => {});
+    if (!input.keepsApp) {
+      await host.appleApplications.dismissCloseAlerts(device, input).catch(() => {});
+    }
   }
   const shutdown =
     input.shutdownTarget && isIosSimulator(device)

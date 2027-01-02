@@ -429,7 +429,7 @@ export const ACTION_FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     type: 'boolean',
     usageLabel: '--keep-app',
     usageDescription:
-      'close: end the session without stopping the app; cannot be combined with an app target',
+      'close: end the session without stopping the app; cannot be combined with an app target or --shutdown, and is not supported for web sessions. The app runs only as long as its device; a cloud device can end with the session',
     projectConfig: true,
     recorded: false,
   },
