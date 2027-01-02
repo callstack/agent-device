@@ -9,7 +9,7 @@ import {
   readNodeStructuralDenotation,
   type LocalIdentity,
 } from '@agent-device/ad-script';
-import { formatReplayReportActionLabel } from '@agent-device/replay-port/session-replay-report-action';
+import { formatReplayReportActionLabel } from '@agent-device/selectors';
 import type { ReplayObservationEvidence, TargetAnnotationV1 } from '@agent-device/contracts/replay';
 import type {
   AdReplayScrubValue,

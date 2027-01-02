@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { formatReplayReportActionLabel } from '../session-replay-report-action.ts';
+import { formatReplayReportActionLabel } from './index.ts';
 
 test.each([
   [['text', 'Pin', 'get', 'text'], 'find "text" "Pin" "get" "text"'],

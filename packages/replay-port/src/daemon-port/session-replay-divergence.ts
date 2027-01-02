@@ -11,6 +11,7 @@ import { collectReplaySelectorCandidates } from '@agent-device/replay-port/sessi
 import {
   buildSelectorCandidates,
   checkIsArgs,
+  formatReplayReportActionLabel,
   resolveReplaySuggestionCandidate,
   type ReplayRecordedTargetPolicy,
 } from '@agent-device/selectors';
@@ -31,10 +32,7 @@ import type {
 
 import type { ReplayObservationEvidence } from '@agent-device/contracts/replay';
 import { boundReplayDivergenceForSession } from './session-replay-divergence-publication.ts';
-import {
-  formatReplayReportActionLabel,
-  type ReplayReportAction,
-} from '@agent-device/replay-port/session-replay-report-action';
+import type { ReplayReportAction } from '@agent-device/replay-port/session-replay-report-action';
 import { rankAndDedupeReplaySuggestions } from '@agent-device/replay-port/session-replay-suggestion-ranking';
 
 import {

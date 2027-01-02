@@ -6,7 +6,7 @@ import {
   scrubReplayVarValues,
   type ReplayVarScrubEntry,
 } from '@agent-device/contracts/replay-divergence-data';
-import { formatReplayReportActionLabel } from '@agent-device/replay-port/session-replay-report-action';
+import { formatReplayReportActionLabel } from '@agent-device/selectors';
 import type { SnapshotDiagnosticsSummary } from '@agent-device/contracts/capture';
 import { buildDisplayPositionals } from '@agent-device/session-journal/session-event-action';
 import { type DaemonResponse } from '@agent-device/kernel/contracts';
