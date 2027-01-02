@@ -14,7 +14,8 @@ import { scrollOnSimulator } from './simulator-scroll.ts';
 
 vi.mock('./simulator-input/contact.ts', () => ({
   sendSimulatorContact: vi.fn(async (contact: SimulatorContact) => {
-    await contact.beforeDispatch?.(new AbortController().signal);
+    if (!contact.signal) throw new Error('missing contact signal');
+    await contact.beforeDispatch?.(contact.signal);
     delivered(contact);
   }),
 }));
@@ -184,7 +185,7 @@ test('refuses a covered start, a list outside the usable lane or a short drag', 
   const { run } = setup(snapshot({ keyboard }));
   for (const options of [
     { startOccluders: [screen] },
-    { containerRect: { ...screen, height: 30 } },
+    { containerRect: { ...screen, height: 0 } },
     { containerRect: { ...screen, y: 550, height: 200 } },
     { pixels: 10 },
   ])
@@ -239,4 +240,21 @@ test('invalid durations and inertial requests fail before capture', async () => 
     refused,
   );
   expect(capture).not.toHaveBeenCalled();
+});
+
+test('uses the padded fallback for a visible list in the top inset', async () => {
+  const { run } = setup();
+  const result = await run('down', { containerRect: { ...screen, height: 30 } });
+  expect(result.report.y1).toBeGreaterThan(30);
+  expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('abort during final capture prevents contact', async () => {
+  const { controller, capture, run } = setup();
+  capture.mockResolvedValueOnce(snapshot()).mockImplementationOnce(async () => {
+    controller.abort();
+    return snapshot();
+  });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(delivered).not.toHaveBeenCalled();
 });

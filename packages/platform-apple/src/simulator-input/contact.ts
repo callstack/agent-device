@@ -148,6 +148,21 @@ function validTarget({ address: { udid }, expectedPid }: InputTarget): boolean {
   );
 }
 
+function validControlledTravel({ settledScroll, viewport, points }: SimulatorContact): boolean {
+  if (!settledScroll) return true;
+  const [start, end] = points;
+  return !!(
+    viewport &&
+    points.length === 2 &&
+    start &&
+    end &&
+    !start.additional?.length &&
+    end.ms >= 16 &&
+    end.ms <= MAX_CONTACT_DURATION_MS &&
+    (start.x !== end.x || start.y !== end.y)
+  );
+}
+
 function contactPlan(contact: SimulatorContact): string {
   const { expectedPid, points } = contact;
   const first = points[0];
@@ -159,13 +174,7 @@ function contactPlan(contact: SimulatorContact): string {
     points.length <= MAX_POINTS &&
     first?.ms === 0 &&
     last !== undefined &&
-    (!contact.settledScroll ||
-      (contact.viewport &&
-        !extra &&
-        points.length === 2 &&
-        last.ms >= 16 &&
-        last.ms <= MAX_CONTACT_DURATION_MS &&
-        (first.x !== last.x || first.y !== last.y))) &&
+    validControlledTravel(contact) &&
     last.ms > 0 &&
     last.ms <= MAX_TIMELINE_MS &&
     points.every(

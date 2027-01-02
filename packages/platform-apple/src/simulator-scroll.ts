@@ -60,6 +60,42 @@ function scrollFrame(
   return { frame: clip.viewport, keyboardMinY: clip.keyboardMinY };
 }
 
+function planControlledScroll(
+  { direction, options }: ScrollDirectionInput,
+  frame: import('@agent-device/kernel/snapshot').Rect,
+) {
+  const container = options.containerRect;
+  if (
+    container &&
+    (!isPositiveFiniteRect(container) ||
+      container.y >= frame.height ||
+      container.y + container.height <= 0 ||
+      container.x >= frame.width ||
+      container.x + container.width <= 0)
+  )
+    refuse('the list is outside the visible viewport');
+  const plan = buildScrollGesturePlan({
+    direction,
+    referenceWidth: frame.width,
+    referenceHeight: frame.height,
+    container,
+    amount:
+      options.pixels === undefined ? (options.amount ?? DEFAULT_IOS_SCROLL_AMOUNT) : undefined,
+    pixels: options.pixels,
+  });
+  const { x1, y1, x2, y2 } = plan;
+  if (
+    container &&
+    (direction === 'left' || direction === 'right') &&
+    (!inside(container, x1, y1) || !inside(container, x2, y2))
+  )
+    refuse('no swipe lane inside the list');
+  if (options.startOccluders?.some((r) => !isPositiveFiniteRect(r) || inside(r, x1, y1)))
+    refuse('the start point is covered');
+  if (Math.hypot(x1 - x2, y1 - y2) <= 12) refuse('insufficient travel for the initial drag');
+  return plan;
+}
+
 export async function scrollOnSimulator(
   input: ScrollDirectionInput,
   sender: Pick<SimulatorContact, 'address' | 'runtimeLifetime'> & { signal: AbortSignal },
@@ -90,25 +126,8 @@ export async function scrollOnSimulator(
     return { ...owner, generation, ...scrollFrame(snapshot, owner.viewport, direction) };
   }
   const { pid, generation, viewport, frame, keyboardMinY } = await measure(app, signal);
-  const container = options.containerRect;
-  const plan = buildScrollGesturePlan({
-    direction,
-    referenceWidth: frame.width,
-    referenceHeight: frame.height,
-    container,
-    amount:
-      options.pixels === undefined ? (options.amount ?? DEFAULT_IOS_SCROLL_AMOUNT) : undefined,
-    pixels: options.pixels,
-  });
+  const plan = planControlledScroll(input, frame);
   const { x1, y1, x2, y2 } = plan;
-  if (
-    container &&
-    (!isPositiveFiniteRect(container) || !inside(container, x1, y1) || !inside(container, x2, y2))
-  )
-    refuse('no swipe lane inside the list');
-  if (options.startOccluders?.some((r) => !isPositiveFiniteRect(r) || inside(r, x1, y1)))
-    refuse('the start point is covered');
-  if (Math.hypot(x1 - x2, y1 - y2) <= 12) refuse('insufficient travel for the initial drag');
   await sendSimulatorContact({
     ...sender,
     expectedPid: pid,
