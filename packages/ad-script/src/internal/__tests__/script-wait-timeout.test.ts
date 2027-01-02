@@ -101,6 +101,8 @@ test.each(['wait text --timeout ${MS}', 'wait absent text --timeout ${MS}'])(
 
 test.each([
   'wait absent text Loading --timeout 5s',
+  'wait absent text Loading --timeout ""',
+  'wait absent text Loading --depth "" --timeout 5000',
   'wait absent text Loading --timeout',
   'wait absent text --depth --timeout 5000',
   'wait absent text --scope --timeout 5000',
@@ -122,4 +124,17 @@ test('quoted flag-looking search text and scope values stay literal', () => {
   const saved = parseReplayScriptDetailed(formatPortableActionLine(step)).actions[0]!;
   assert.deepEqual(saved.positionals, ['text', '--depth', '5000']);
   assert.deepEqual(saved.flags, { snapshotScope: '--timeout' });
+});
+
+test.each(['', '   '])('wait preserves a recorded scope of %j', (scope) => {
+  for (const timeout of ['5000', '--timeout 5000']) {
+    const step = parseReplayScriptDetailed(
+      `wait text Loading ${timeout} --scope ${JSON.stringify(scope)}`,
+    ).actions[0]!;
+    assert.deepEqual(step.positionals, ['text', 'Loading', '5000']);
+    assert.deepEqual(step.flags, { snapshotScope: scope });
+    const saved = parseReplayScriptDetailed(formatPortableActionLine(step)).actions[0]!;
+    assert.deepEqual(saved.positionals, step.positionals);
+    assert.deepEqual(saved.flags, step.flags);
+  }
 });

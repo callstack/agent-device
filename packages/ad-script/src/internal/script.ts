@@ -551,7 +551,7 @@ function readWaitFlagValue(
   if (token !== '--timeout' && token !== '--depth' && token !== '--scope') {
     throw new AppError('INVALID_ARGS', `Unknown wait flag ${token} on line ${lineNumber}.`);
   }
-  if (value === undefined || (!quoted && value.startsWith('--')) || !value.trim()) {
+  if (value === undefined || (!quoted && value.startsWith('--'))) {
     throw new AppError('INVALID_ARGS', `wait on line ${lineNumber} requires a value for ${token}.`);
   }
   if (token === '--timeout' && !/^\d+$/.test(value) && !value.includes('${')) {
