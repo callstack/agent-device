@@ -3,8 +3,10 @@ package com.callstack.agentdevice.snapshothelper;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.ColorSpace;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Base64;
@@ -394,11 +396,7 @@ final class AutomationCommandHandler {
     if (image == null) throw new IllegalStateException("Screen capture was unavailable");
     byte[] png;
     try {
-      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-      if (!image.compress(Bitmap.CompressFormat.PNG, 100, bytes)) {
-        throw new IllegalStateException("PNG encoding failed");
-      }
-      png = bytes.toByteArray();
+      png = encodeScreenshot(image);
     } finally {
       image.recycle();
     }
@@ -417,6 +415,26 @@ final class AutomationCommandHandler {
       }
     }
     return png;
+  }
+
+  private static byte[] encodeScreenshot(Bitmap image) {
+    ColorSpace space = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? image.getColorSpace() : null;
+    if (space != null
+        && space.isSrgb()
+        && image.getConfig() == Bitmap.Config.ARGB_8888
+        && !image.hasAlpha()) {
+      int width = image.getWidth();
+      ScreenshotPng.Pixels pixels =
+          (argb, y, rows) -> image.getPixels(argb, 0, width, 0, y, width, rows);
+      if (ScreenshotPng.hasFlatRuns(width, image.getHeight(), pixels)) {
+        return ScreenshotPng.encode(width, image.getHeight(), pixels);
+      }
+    }
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    if (!image.compress(Bitmap.CompressFormat.PNG, 100, bytes)) {
+      throw new IllegalStateException("PNG encoding failed");
+    }
+    return bytes.toByteArray();
   }
 
   /** Omits the density when the default display cannot be read. */
