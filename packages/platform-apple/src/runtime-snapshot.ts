@@ -1,3 +1,4 @@
+import type { SnapshotFallbackCause } from '@agent-device/capture-kit/snapshot-router';
 import {
   type CaptureSnapshotInput,
   bindLocalSnapshotInteractor,
@@ -19,6 +20,7 @@ import {
   type SessionSurface,
 } from '@agent-device/contracts/session';
 import { isIosFamily, isMacOs, type DeviceInfo } from '@agent-device/kernel/device';
+import { isNativeOnlyIosSimulator, nativeOnlySnapshotRefusal } from './simulator-native-only.ts';
 import { hasSimulatorBridge } from './snapshot-observability.ts';
 import type { AppleSnapshotRoute } from './snapshot-route.ts';
 
@@ -40,6 +42,11 @@ export function bindAppleSnapshotRuntime(
     signal: request.signal,
     resolveInteractor: host.localInteractors.resolve,
   });
+  const nativeOnly = isNativeOnlyIosSimulator(request.device);
+  const runnerSnapshot = async (input: CaptureSnapshotInput, cause: SnapshotFallbackCause) => {
+    if (nativeOnly) throw nativeOnlySnapshotRefusal(cause);
+    return await appSnapshot.captureSnapshot(input);
+  };
   // Only the routed bridge proves the foreground owner; the runner, observe-only and macOS readers
   // do not, so an owner capture never reaches them. It picks the app itself, so it names none.
   const captureForegroundOwner = async (input: CaptureSnapshotInput) => {
@@ -52,12 +59,14 @@ export function bindAppleSnapshotRuntime(
   };
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
-    if (input.options?.observeOnly === true) return await appSnapshot.captureSnapshot(input);
+    if (input.options?.observeOnly === true) {
+      return await runnerSnapshot(input, { code: 'observe-only' });
+    }
     if (
       isIosFamily(request.device) &&
       (input.options?.surface ?? input.execution?.surface) === 'springboard'
     ) {
-      return await appSnapshot.captureSnapshot(input);
+      return await runnerSnapshot(input, { code: 'springboard-surface' });
     }
     const helperSurface = isMacOs(request.device)
       ? macOsHelperSurface(input.options?.surface, request.appBackend)
@@ -70,14 +79,11 @@ export function bindAppleSnapshotRuntime(
         captureSnapshotSignal(request.signal, input),
       );
     }
-    if (!route) return await appSnapshot.captureSnapshot(input);
+    if (!route) {
+      return await runnerSnapshot(input, { code: 'no-bridge-route' });
+    }
     const signal = captureSnapshotSignal(request.signal, input);
-    return await route.capture(
-      request.device,
-      input,
-      signal,
-      async (fallbackInput) => await appSnapshot.captureSnapshot(fallbackInput),
-    );
+    return await route.capture(request.device, input, signal, runnerSnapshot);
   };
   return Object.freeze({
     captureSnapshot,

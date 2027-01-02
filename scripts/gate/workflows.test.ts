@@ -356,3 +356,34 @@ test('device smoke lanes skip drafts and start when a draft is marked ready', ()
     }
   }
 });
+
+test('one load reads a shared action once but binds each invocation separately', (t) => {
+  const reads = t.mock.method(fs, 'readFileSync');
+  const files = {
+    '.github/workflows/test.yml': `
+jobs:
+  checks:
+    steps:
+      - uses: ./.github/actions/shared
+        with: { gate: lint }
+      - uses: ./.github/actions/shared
+        with: { gate: format }
+`,
+    '.github/actions/shared/action.yml': `
+runs:
+  steps:
+    - uses: ./.github/actions/run-gate
+      with:
+        gate: \${{ inputs.gate }}
+`,
+  };
+  for (const count of [1, 2]) {
+    assert.deepEqual(planted(files)[0]?.gates, ['lint', 'format']);
+    assert.equal(
+      reads.mock.calls.filter(({ arguments: args }) =>
+        String(args[0]).endsWith(path.join('shared', 'action.yml')),
+      ).length,
+      count,
+    );
+  }
+});

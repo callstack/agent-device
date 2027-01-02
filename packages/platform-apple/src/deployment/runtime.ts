@@ -45,7 +45,7 @@ import { scopeSimctlArgsForDevice } from '../core/simctl.ts';
 
 const IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS = 60_000;
 /** A file name has at most 255 bytes, and the extension needs four of them. */
-const MAX_PHOTO_NAME_BYTES = 251;
+const MAX_MEDIA_NAME_BYTES = 251;
 
 const available = Object.freeze({ available: true } as const);
 const coreDeviceRequired = Object.freeze({
@@ -128,7 +128,7 @@ export function createAppleAppDeploymentOperations(params: {
     ...(facts.addMedia.available
       ? {
           addMedia: async (input: AddMediaInput) =>
-            await addSimulatorPhoto(host, device, input, signal),
+            await addSimulatorMedia(host, device, input, signal),
         }
       : {}),
   });
@@ -360,18 +360,18 @@ async function pushAppleNotification(
   }
 }
 
-/** simctl refuses a photo whose name has no photo extension, so it gets a copy that has one. */
-async function addSimulatorPhoto(
+/** simctl refuses a file whose name has no photo or video extension, so it gets a copy that has one. */
+async function addSimulatorMedia(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
-  photo: AddMediaInput,
+  media: AddMediaInput,
   signal: AbortSignal,
 ): Promise<AddMediaResult> {
-  const name = new StringDecoder().write(Buffer.from(photo.name).subarray(0, MAX_PHOTO_NAME_BYTES));
+  const name = new StringDecoder().write(Buffer.from(media.name).subarray(0, MAX_MEDIA_NAME_BYTES));
   const directory = await makeHostTemporaryDirectory('agent-device-ios-media-');
   try {
-    const copy = path.join(directory, `${name}.${photo.extension}`);
-    await copyHostFile(photo.path, copy);
+    const copy = path.join(directory, `${name}.${media.extension}`);
+    await copyHostFile(media.path, copy);
     const deadline = Deadline.fromTimeoutMs(IOS_SIMULATOR_ADD_MEDIA_TIMEOUT_MS);
     const staged = await resolveAppleToolProvider().simulatorFiles.stageFile(
       copy,
@@ -387,7 +387,7 @@ async function addSimulatorPhoto(
           timeoutMs: Math.max(1, deadline.remainingMs()),
         },
         signal,
-        'Adding the photo to the simulator failed',
+        `Adding the ${media.kind} to the simulator failed`,
       );
       return { fileName: path.basename(staged.path) };
     } finally {

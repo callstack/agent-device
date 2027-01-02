@@ -210,6 +210,7 @@ test('apps.open keeps an unanswered outcome whose reason predates this client', 
 test('apps.open reports a typed probe-failure step and drops an unrecognized one', async () => {
   const responses = [
     { step: 'alert-accept', reported: true },
+    { step: 'unsupported', reported: true },
     { step: 'teleporter', reported: false },
   ] as const;
   for (const { step, reported } of responses) {
@@ -230,6 +231,7 @@ test('apps.open reports a typed probe-failure step and drops an unrecognized one
 
     const result = await client.apps.open({ app: 'com.example.app', platform: 'ios' });
 
+    assert.equal(result.launchConfirmationProbeFailure, reported ? step : undefined);
     assert.equal(
       'launchConfirmationProbeFailure' in result,
       reported,

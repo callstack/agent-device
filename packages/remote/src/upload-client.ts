@@ -593,7 +593,7 @@ export async function uploadRequestPhoto(upload: RequestUpload): Promise<string 
   const photoPath = req.positionals?.[1];
   if (!photoPath) return undefined;
   const localPath = resolveUserPath(photoPath, { cwd: req.meta?.cwd ?? host.cwd, env: host.env });
-  const { requirePhotoFile } = await import('@agent-device/capture-kit/photo-file');
-  await requirePhotoFile(localPath);
+  const { requireMediaFile } = await import('@agent-device/capture-kit/media-file');
+  await requireMediaFile(localPath);
   return await uploadRequestFile(localPath, upload);
 }

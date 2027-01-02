@@ -5,12 +5,13 @@ import type { RuntimeOperationName } from '@agent-device/contracts/runtime-opera
  * Which host the Apple runtime executes each declared runtime operation through on a local iOS
  * Simulator. `runner` operations need the XCTest runner; `simulator` operations are served by
  * simctl, the host AX bridge, or host-side tooling and never wait for runner readiness.
+ * `runner-preferred` operations keep normal prewarming but also work without a runner.
  *
  * Bridge-eligible snapshots keep their typed XCTest fallback, but a fallback is a recovery, not a
  * plan requirement, so they classify as `simulator`. The record is complete over the runtime
  * operation vocabulary by construction: a new operation refuses to compile until it is classified.
  */
-type AppleSimulatorOperationHost = 'runner' | 'simulator';
+type AppleSimulatorOperationHost = 'runner' | 'simulator' | 'runner-preferred';
 
 const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   Record<RuntimeOperationName, AppleSimulatorOperationHost>
@@ -81,7 +82,7 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   captureSnapshotWithoutActiveApp: 'simulator',
   captureSnapshotWithCustomActions: 'runner',
   captureScreenshot: 'simulator',
-  findText: 'runner',
+  findText: 'runner-preferred',
   querySelector: 'runner',
   readTextAtPoint: 'runner',
   // Every interaction and runner-driven capture.
@@ -117,22 +118,29 @@ const APPLE_SIMULATOR_OPERATION_HOSTS: Readonly<
   keyboardPress: 'runner',
   keyboardStatus: 'runner',
   voiceOver: 'runner',
-  triggerAppEvent: 'runner',
+  triggerAppEvent: 'runner-preferred',
   readAlert: 'runner',
   awaitAlert: 'runner',
   acceptAlert: 'runner',
   dismissAlert: 'runner',
-  perfFrames: 'runner',
-  perfMemorySample: 'runner',
-  perfMemorySnapshot: 'runner',
-  perfNativeCaptureStart: 'runner',
-  perfNativeCaptureReattach: 'runner',
-  perfNativeCaptureCleanup: 'runner',
-  perfProfileReport: 'runner',
-  screenRecordingStart: 'runner',
-  screenRecordingReattach: 'runner',
-  screenRecordingCleanup: 'runner',
+  perfFrames: 'runner-preferred',
+  perfMemorySample: 'runner-preferred',
+  perfMemorySnapshot: 'runner-preferred',
+  perfNativeCaptureStart: 'runner-preferred',
+  perfNativeCaptureReattach: 'runner-preferred',
+  perfNativeCaptureCleanup: 'runner-preferred',
+  perfProfileReport: 'runner-preferred',
+  screenRecordingStart: 'runner-preferred',
+  screenRecordingReattach: 'runner-preferred',
+  screenRecordingCleanup: 'runner-preferred',
 });
+
+/** The host that serves `operation` on a local iOS Simulator. */
+export function appleSimulatorOperationHost(
+  operation: RuntimeOperationName,
+): AppleSimulatorOperationHost {
+  return APPLE_SIMULATOR_OPERATION_HOSTS[operation];
+}
 
 /**
  * The runner demand of one local-Simulator open. An unknown plan keeps today's speculative
@@ -143,7 +151,7 @@ export function resolveAppleSimulatorRunnerDemand(
   operations: readonly RuntimeOperationName[] | undefined,
 ): OpenApplicationRunnerDemand {
   if (operations === undefined) return 'possible';
-  return operations.some((operation) => APPLE_SIMULATOR_OPERATION_HOSTS[operation] === 'runner')
+  return operations.some((operation) => appleSimulatorOperationHost(operation) !== 'simulator')
     ? 'required'
     : 'none';
 }

@@ -45,8 +45,10 @@ export {
   type RunnerSnapshotBridgeRequest,
 } from './runner-contract.ts';
 export { runnerCommandSurfacePolicy } from './runner-command-traits.ts';
-export { isRunnerMainThreadTimeoutError } from './runner-error-classification.ts';
-export { isRunnerNativeAuditUnavailableError } from './runner-contract.ts';
+export {
+  isRunnerMainThreadTimeoutError,
+  isRunnerNativeAuditUnavailableError,
+} from './runner-error-classification.ts';
 export { resolveSelectedDeveloperDir } from './runner-toolchain-identity.ts';
 export {
   hasScopedAppleRunnerProvider,

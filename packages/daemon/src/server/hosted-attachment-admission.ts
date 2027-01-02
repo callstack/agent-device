@@ -23,6 +23,10 @@ export type HostedAttachmentScope = HostedDaemonAttachmentIdentity & {
 export type HostedAttachmentBinding = HostedAttachmentScope & {
   host: HostEnvironment;
   hostedAttachment: HostedPluginAttachment;
+  /** When every lease of this daemon ends, for a booked device that its provider keeps while idle. */
+  leaseEndsAt?: number;
+  /** The booking deadline, which a scoped credential may precede. The daemon closes after it. */
+  endsAt: number;
 };
 
 export type HostedAuxiliaryAdmission = (request: {

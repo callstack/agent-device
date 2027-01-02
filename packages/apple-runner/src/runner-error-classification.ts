@@ -947,3 +947,14 @@ export type IosRunnerDeviceStates = Readonly<{
   developerDiskImageHint: string;
   passcodeRequired?: boolean;
 }>;
+
+/**
+ * True when the runner answered that it cannot run Apple's accessibility audit
+ * (`NATIVE_AUDIT_UNAVAILABLE`): its OS is older than iOS 17, or it is not an iOS runner.
+ */
+export function isRunnerNativeAuditUnavailableError(error: unknown): boolean {
+  return (
+    error instanceof AppError &&
+    error.details?.runnerErrorCode === ('NATIVE_AUDIT_UNAVAILABLE' satisfies RunnerTableErrorCode)
+  );
+}

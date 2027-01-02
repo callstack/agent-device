@@ -26,6 +26,7 @@ function appleToolingTestAdapters(): Pick<
   | 'runAppleToolCommand'
   | 'runXcrun'
   | 'enableIosSimulatorAppAccessibility'
+  | 'assertLocalRunnerPermitted'
   | 'readApplePlistJson'
   | 'hasScopedAppleToolProvider'
   | 'buildSimctlArgsForDevice'
@@ -43,6 +44,7 @@ function appleToolingTestAdapters(): Pick<
     // Teardown treats this repair as best effort and catches its failure, so a throwing default
     // would fail silently. It is a no-op; a suite that checks the repair overrides it.
     enableIosSimulatorAppAccessibility: async () => {},
+    assertLocalRunnerPermitted: async () => {},
     // Fixture xctestrun files are JSON, which is what the production reader decodes the plist to.
     readApplePlistJson: async (plistPath) => {
       try {
