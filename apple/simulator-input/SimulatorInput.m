@@ -195,17 +195,22 @@ static void onSignal(int signal) {
 // backboardd reports each delivery of a touch, with the process that got it.
 // On iOS 26.2 and 26.5 the evidence is a PID-matched lift only. It cannot correlate a down identifier.
 static BOOL reportsTouchDown;
+static _Atomic uint64_t deliveryEpoch;
 @interface DeliveryObserver : NSObject
 @end
 @implementation DeliveryObserver
 - (void)touchDeliveryDidObserveOccurrence:(id)occurrence {
+  const uint64_t epoch = atomic_load(&deliveryEpoch);
   @synchronized (self) {
+    if (epoch != atomic_load(&deliveryEpoch)) return;
     [self record:occurrence];
   }
 }
 - (void)touchUpOccuredForIdentifier:(unsigned)identifier detached:(BOOL)detached context:(unsigned)context pid:(int)pid {
   (void)detached, (void)context;
+  const uint64_t epoch = atomic_load(&deliveryEpoch);
   @synchronized (self) {
+    if (epoch != atomic_load(&deliveryEpoch)) return;
     if (!reportsTouchDown && [self isExpected:pid] && atomic_load(&shared.lifting)) {
       atomic_store(&shared.lifted, recordReceipt(&shared.hand, shared.fingers, identifier, true, true));
     }
@@ -238,6 +243,18 @@ static BOOL reportsTouchDown;
 @end
 
 static DeliveryObserver *observer;
+
+// A callback already waiting for the observer lock belongs to the previous phase.
+// Only a fully acknowledged contact can reuse this sender.
+static void dispatchBoundary(CFTypeRef client, RunnerHIDEventRef event, BOOL lift) {
+  @synchronized (observer) {
+    hid.dispatchEvent(client, event);
+    atomic_fetch_add(&deliveryEpoch, 1);
+    atomic_store(&shared.lifting, lift);
+    atomic_store(&shared.observing, true);
+  }
+}
+
 static BOOL observeDelivery(void) {
   if (observer) return YES;
   id service = ask(NSClassFromString(@"BKSTouchDeliveryObservationService"), "sharedInstance");
@@ -415,7 +432,6 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   } else if (!frontDone || !start(watchFront, NULL)) {
     outcome.failure = fail(@"foreground-unproven", @"the foreground watcher could not start; nothing was sent");
   } else {
-    atomic_store(&shared.observing, true);
     // From here on the supervisor ends the contact if this process cannot.
     if (write(kLink, "D", 1) != 1) outcome.failure = fail(@"unavailable", @"the supervisor is gone; nothing was sent");
     else {
@@ -432,7 +448,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   }
 
   const double began = nowMs();
-  hid.dispatchEvent(client, down);
+  dispatchBoundary(client, down, NO);
   CFRelease(down);
   outcome.delivery = @"cancelled";
   double travelAt = -1, travelEnded = -1, planned = 0;
@@ -513,8 +529,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     return outcome;
   }
   const double ended = nowMs();
-  atomic_store(&shared.lifting, true);
-  hid.dispatchEvent(client, lift);
+  dispatchBoundary(client, lift, YES);
   write(kLink, "E", 1);
   CFRelease(lift);
   CFRelease(cancel);

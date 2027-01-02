@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir, rm, symlink } from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, test } from 'vitest';
 import { runCmd } from '@agent-device/host-kit/command';
@@ -29,6 +29,16 @@ function fixtureArgs(binary: string): string[] {
   return ['--sdk', 'macosx', 'clang', '-std=gnu17', '-Wall', '-Wextra', '-Werror', '-I', ROOT, source, '-o', binary];
 }
 
+test('the linker receives the entitlement path as a single argument', () => {
+  const root = path.join('checkout, with spaces', 'simulator-input');
+  const args = simulatorInputCompileArgs({ architecture: 'arm64', root, binary: 'sender' });
+  assert.deepEqual(
+    args.flatMap((arg, index) => (arg === '-Xlinker' ? [args[index + 1]] : [])),
+    ['-sectcreate', '__TEXT', '__entitlements', path.join(root, 'Entitlements.plist')],
+  );
+  assert.ok(args.includes(path.join(root, 'SimulatorInput.m')));
+});
+
 describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
   let dir: string;
   beforeAll(async () => {
@@ -42,10 +52,9 @@ describe.skipIf(process.platform !== 'darwin')('native simulator input', () => {
     async () => {
       const architecture = process.arch === 'arm64' ? 'arm64' : 'x86_64';
       const binary = path.join(dir, 'simulator-input');
-      await compile([
-        ...simulatorInputCompileArgs({ architecture, root: ROOT, binary }),
-        '-Werror',
-      ]);
+      const root = path.join(dir, 'source, with spaces');
+      await symlink(ROOT, root, 'dir');
+      await compile([...simulatorInputCompileArgs({ architecture, root, binary }), '-Werror']);
       assert.ok(readFileSync(binary).includes('com.apple.backboardd.touchDeliveryObservation'));
       assert.deepEqual((await readdir(ROOT)).sort(), [...SIMULATOR_INPUT_SOURCES].sort());
     },

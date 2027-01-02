@@ -33,6 +33,12 @@ static dispatch_semaphore_t reading, resumeRead;
 @implementation Occurrence
 @end
 
+static void staleReceipt(CFTypeRef client, RunnerHIDEventRef event) {
+  (void)client;
+  [observer touchDeliveryDidObserveOccurrence:(__bridge id)event];
+  [observer touchUpOccuredForIdentifier:0 detached:NO context:0 pid:42];
+}
+
 static CFTypeRef property(CFTypeRef service, CFStringRef key) {
   NSDictionary *properties = (__bridge NSDictionary *)service;
   return CFBridgingRetain(properties[(__bridge NSString *)key]);
@@ -153,13 +159,16 @@ int main(void) {
     DeliveryObserver *listener = [DeliveryObserver new];
     shared.fingers = 2;
     atomic_store(&shared.expected, 42);
-    atomic_store(&shared.observing, true);
+    observer = listener;
+    hid.dispatchEvent = staleReceipt;
     reportsTouchDown = YES;
     [listener touchUpOccuredForIdentifier:7 detached:NO context:0 pid:42];
     assert(!atomic_load(&shared.lifted));
     Occurrence *event = [Occurrence new];
     event.pid = 42;
     event.kind = 1;
+    event.touchIdentifier = 71;
+    dispatchBoundary(NULL, (__bridge CFTypeRef)event, NO);
     event.touchIdentifier = 90;
     [listener touchDeliveryDidObserveOccurrence:event];
     [listener touchDeliveryDidObserveOccurrence:event];
@@ -167,8 +176,10 @@ int main(void) {
     event.touchIdentifier = 80;
     [listener touchDeliveryDidObserveOccurrence:event];
     assert(atomic_load(&shared.allDown));
-    atomic_store(&shared.lifting, true);
     event.kind = 2;
+    event.touchIdentifier = 90;
+    dispatchBoundary(NULL, (__bridge CFTypeRef)event, YES);
+    event.touchIdentifier = 80;
     [listener touchDeliveryDidObserveOccurrence:event];
     event.touchIdentifier = 70;
     [listener touchDeliveryDidObserveOccurrence:event];
