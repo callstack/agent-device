@@ -39,6 +39,15 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
 
 extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
+  func testLitPanelRootReportsObjectiveCExceptions() {
+    XCTAssertThrowsError(try readSnapshotRoot(litDisplayID: 1) {
+      NSException(name: .undefinedKeyException, reason: "query", userInfo: nil).raise()
+      fatalError("Expected an Objective-C exception")
+    }) { error in
+      XCTAssertEqual((error as? SnapshotCaptureFailure)?.code, RunnerWireErrorCode.observationUnavailable)
+    }
+  }
+
   @MainActor
   func testLitPanelQueryPreservesTheApplicationTreeAndWindowDisplay() throws {
     let field = try launchTextEntryWitness()

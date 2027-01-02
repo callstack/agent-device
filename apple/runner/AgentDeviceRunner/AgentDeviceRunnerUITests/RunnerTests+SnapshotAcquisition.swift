@@ -150,15 +150,23 @@ extension RunnerTests {
   }
 
   private func captureSnapshotRoot(_ element: XCUIElement, litDisplayID: UInt?) throws -> XCUIElementSnapshot? {
+    try readSnapshotRoot(litDisplayID: litDisplayID) {
+      if let query = Self.litPanelQuery(element, litDisplayID: litDisplayID) {
+        return try Self.applicationRoot(from: query)
+      }
+      return try element.snapshot()
+    }
+  }
+
+  func readSnapshotRoot(
+    litDisplayID: UInt?,
+    read: () throws -> XCUIElementSnapshot
+  ) throws -> XCUIElementSnapshot? {
     var rootSnapshot: XCUIElementSnapshot?
     var swiftError: Error?
     let exceptionMessage = RunnerObjCExceptionCatcher.catchException({
       do {
-        if let query = Self.litPanelQuery(element, litDisplayID: litDisplayID) {
-          rootSnapshot = try Self.applicationRoot(from: query)
-        } else {
-          rootSnapshot = try element.snapshot()
-        }
+        rootSnapshot = try read()
       } catch {
         swiftError = error
       }
@@ -171,6 +179,13 @@ extension RunnerTests {
     let message = exceptionMessage ?? swiftError.map(describeSnapshotError) ?? "snapshot returned no root"
     if Self.isAxIllegalArgument(message) {
       throw axSnapshotFailure(message)
+    }
+    if litDisplayID != nil, exceptionMessage != nil {
+      throw SnapshotCaptureFailure(
+        code: RunnerWireErrorCode.observationUnavailable,
+        message: "XCTest raised an exception while reading the application root for the lit display.",
+        hint: "Check that the app is visible on the lit display and retry the snapshot."
+      )
     }
     return nil
   }
