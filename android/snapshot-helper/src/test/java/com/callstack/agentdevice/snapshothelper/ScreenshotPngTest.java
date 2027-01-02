@@ -19,33 +19,39 @@ public final class ScreenshotPngTest {
     check(1, 1);
     check(257, 513);
     check(513, 257);
+    // One noisy 16-row batch exceeds 64 KiB. A final row forces the next setInput.
+    if (check(4096, 17) < 2) throw new AssertionError("Expected multiple IDAT chunks");
   }
 
-  private static void check(int width, int height) throws Exception {
+  private static int check(int width, int height) throws Exception {
     int[] pixels = new Random(42).ints(width * height).map(rgb -> rgb | 0xff000000).toArray();
     byte[] png =
         ScreenshotPng.encode(
             width,
             height,
             (buffer, y, rows) -> System.arraycopy(pixels, y * width, buffer, 0, rows * width));
-    checkChecksums(png);
+    int dataChunks = checkChecksums(png);
     BufferedImage image = ImageIO.read(new ByteArrayInputStream(png));
     if (image.getWidth() != width
         || image.getHeight() != height
         || !Arrays.equals(pixels, image.getRGB(0, 0, width, height, null, 0, width))) {
       throw new AssertionError("PNG changed the captured image");
     }
+    return dataChunks;
   }
 
-  private static void checkChecksums(byte[] png) {
+  private static int checkChecksums(byte[] png) {
+    int dataChunks = 0;
     ByteBuffer chunks = ByteBuffer.wrap(png);
     chunks.position(8);
     while (chunks.hasRemaining()) {
       int length = chunks.getInt();
+      if (chunks.getInt(chunks.position()) == 0x49444154) dataChunks++; // IDAT
       CRC32 crc = new CRC32();
       crc.update(png, chunks.position(), 4 + length);
       chunks.position(chunks.position() + 4 + length);
       if (chunks.getInt() != (int) crc.getValue()) throw new AssertionError("Invalid PNG checksum");
     }
+    return dataChunks;
   }
 }
