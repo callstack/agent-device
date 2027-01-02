@@ -47,8 +47,8 @@ export type GestureViewportInput = Readonly<{
  * - `performDirectionalFlingPlan` — `gesture fling --direction`, whose speed semantics Linux
  *   cannot honor even though it executes coordinate flings through its drag primitive.
  * - `performMultiTouchGesturePlan` — pinch/rotate/transform, two-pointer pan, and multi-finger tap.
- *   On Apple this is the multi-touch XCTest synthesis, which runs on iOS/iPadOS simulators and
- *   physical devices.
+ *   On Apple the native-only iPhone simulator uses supervised contacts. Other supported iOS
+ *   and iPadOS targets use XCTest synthesis.
  * - `performTargetAuthoredDrag` — `gesture drag`, which needs an adapter preserving source hold,
  *   timed movement, and destination hold.
  */

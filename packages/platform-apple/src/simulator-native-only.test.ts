@@ -129,6 +129,36 @@ test('operations that need the runner are refused at admission and left unbound'
   }
 });
 
+test('every gesture tier refuses an unbound app through the native owner check', async () => {
+  const { operations } = await bindRuntime(ios);
+  const refusal = { details: { reason: 'simulator_gesture_unproven', dispatched: 'no' } };
+  await expect(operations.gestureViewport!({})).rejects.toMatchObject(refusal);
+  const plan = {
+    topology: 'single',
+    intent: 'pan',
+    executionProfile: 'timed-pan',
+    durationMs: 200,
+    viewport: { x: 0, y: 0, width: 390, height: 844 },
+    pointers: [
+      {
+        pointerId: 0,
+        samples: [
+          { point: { x: 100, y: 200 }, offsetMs: 0 },
+          { point: { x: 100, y: 100 }, offsetMs: 200 },
+        ],
+      },
+    ],
+  } as const;
+  for (const key of [
+    'performGesturePlan',
+    'performDirectionalFlingPlan',
+    'performMultiTouchGesturePlan',
+    'performTargetAuthoredDrag',
+  ] as const) {
+    await expect(operations[key]!({ plan }), key).rejects.toMatchObject(refusal);
+  }
+});
+
 test('iPad stays read-only even when the iPhone can press', async () => {
   const { operations, facts } = await bindRuntime(ipad);
   for (const key of [
