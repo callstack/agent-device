@@ -60,6 +60,37 @@ extension RunnerTests {
     XCTAssertTrue(hint.contains("placeholder \"Full name\""), hint)
     XCTAssertFalse(hint.contains("overlay"), hint)
     XCTAssertTrue(hint.contains("--delay-ms"), hint)
+    let response = Self.textEntryMismatchResponse(textEntryMode: .replacement, textResult: result)
+    XCTAssertNil(response.error?.actual)
+    XCTAssertEqual(response.error?.hint, hint)
+  }
+
+  func testReplacementMismatchPublishesActualOnlyForReadableUnambiguousFields() {
+    let truncated = Self.textEntryMismatchResponse(
+      textEntryMode: .replacement,
+      textResult: TextEntryResult(verified: false, repaired: false, expectedText: "1234567", observedText: "12345")
+    )
+    XCTAssertEqual(truncated.error?.code, "TEXT_ENTRY_MISMATCH")
+    XCTAssertEqual(truncated.error?.actual, "12345")
+
+    let empty = Self.textEntryMismatchResponse(
+      textEntryMode: .replacement,
+      textResult: TextEntryResult(verified: false, repaired: false, expectedText: "ada", observedText: "")
+    )
+    XCTAssertEqual(empty.error?.actual, "")
+
+    let unreadable = Self.textEntryMismatchResponse(
+      textEntryMode: .replacement,
+      textResult: TextEntryResult(verified: false, repaired: false, expectedText: "ada", observedText: nil)
+    )
+    XCTAssertNil(unreadable.error?.actual)
+
+    let nonReplacement = Self.textEntryMismatchResponse(
+      textEntryMode: .append,
+      textResult: TextEntryResult(verified: false, repaired: false, expectedText: "1234567", observedText: "12345")
+    )
+    XCTAssertNil(nonReplacement.error?.actual)
+    XCTAssertNil(nonReplacement.error?.hint)
   }
 
   func testReplacementReadsThePlaceholderStringAsTextOnlyAfterAnEmptyBaselineWithoutIt() {
@@ -376,6 +407,7 @@ extension RunnerTests {
     XCTAssertFalse(response.ok)
     XCTAssertEqual(response.error?.code, "TEXT_ENTRY_MISMATCH")
     XCTAssertEqual(response.error?.message, "text entry read-back did not match the requested text")
+    XCTAssertEqual(response.error?.actual, "a")
     XCTAssertEqual(field.value as? String, "a")
     let counters = app.staticTexts["agent-device-text-entry-write-backs"].label.split(separator: " ")
     XCTAssertTrue(counters.contains("total-edits=11"))

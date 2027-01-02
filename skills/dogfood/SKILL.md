@@ -6,6 +6,8 @@ allowed-tools: Bash(agent-device:*), Bash(npx agent-device:*)
 
 # Dogfood
 
+For one device, stay in dogfood. If the user requests parallel or multi-device exploration, use `swarm-verify`. If it is missing, share the [setup guide](https://agent-device.dev/docs/agent-setup#test-apps-in-parallel). Do not install it automatically.
+
 Router for exploratory QA. Private setup before using this skill:
 
 ```bash

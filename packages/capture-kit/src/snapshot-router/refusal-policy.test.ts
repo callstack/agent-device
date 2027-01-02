@@ -13,6 +13,7 @@ describe('capture-scoped screen refusals', () => {
   test.for([
     ['window-coordinate-space-unresolved', 'coordinate-space-unresolved'],
     ['app-window-not-full-screen', 'window-not-full-screen'],
+    ['foreground-owner-unavailable', 'foreground-registration'],
     ['foreground-owner-unverified', 'foreground-ownership'],
     ['foreground-owner-changed', 'foreground-ownership'],
   ] as const)(

@@ -94,6 +94,12 @@ export function resolveDefaultRunnerStartupTimeoutMs(
   return RUNNER_STARTUP_TIMEOUT_MS;
 }
 
+/** Retry window for ready sessions and the normal limit on an uptime probe. */
+export const RUNNER_READY_PREFLIGHT_TIMEOUT_MS = 1_000;
+
+/** The first wireless probe shares this limit with CoreDevice tunnel discovery. */
+export const RUNNER_TUNNEL_PREFLIGHT_TIMEOUT_MS = 2_000;
+
 const RUNNER_CONNECT_ATTEMPT_INTERVAL_MS = 250;
 const RUNNER_CONNECT_RETRY_BASE_DELAY_MS = 300;
 const RUNNER_CONNECT_RETRY_MAX_DELAY_MS = 2_000;
@@ -112,6 +118,7 @@ export async function waitForRunner(
   timeoutMs: number = resolveDefaultRunnerStartupTimeoutMs(device),
   session?: RunnerConnectionSession,
   signal?: AbortSignal,
+  tunnelPreflightDeadline?: Deadline,
 ): Promise<Response> {
   const deadline = Deadline.fromTimeoutMs(timeoutMs);
   const port = endpoint.port;
@@ -132,7 +139,7 @@ export async function waitForRunner(
   let answered: Response | undefined;
   try {
     answered = await retryWithPolicy(
-      async ({ deadline: attemptDeadline }) => {
+      async ({ attempt }) => {
         const response = await attemptRunnerConnection({
           device,
           endpoint,
@@ -144,7 +151,9 @@ export async function waitForRunner(
           resolveRoute,
           markUsbmuxUnattached,
           signal,
-          attemptDeadline,
+          attemptDeadline: deadline,
+          tunnelDeadline:
+            attempt === 1 && tunnelPreflightDeadline ? tunnelPreflightDeadline : deadline,
           setRoute: (nextRoute) => {
             route = nextRoute;
           },
@@ -270,6 +279,7 @@ async function attemptRunnerConnection(params: {
   markUsbmuxUnattached: () => void;
   signal?: AbortSignal;
   attemptDeadline?: Deadline;
+  tunnelDeadline: Deadline;
   setRoute: (route: RunnerCommandRoute) => void;
   setLastError: (error: unknown) => void;
 }): Promise<Response | null> {
@@ -359,6 +369,7 @@ async function tryPrimaryRunnerRoute(params: {
   resolveRoute: RunnerRouteResolver;
   signal?: AbortSignal;
   attemptDeadline?: Deadline;
+  tunnelDeadline: Deadline;
   setRoute: (route: RunnerCommandRoute) => void;
   setLastError: (error: unknown) => void;
   markUsbmuxUnattached: () => void;
@@ -371,20 +382,23 @@ async function tryPrimaryRunnerRoute(params: {
     params.setRoute(route);
   }
 
-  const runRoute = async (current: RunnerCommandRoute) => {
+  const runRoute = async (
+    current: RunnerCommandRoute,
+    attemptDeadline = params.attemptDeadline,
+  ) => {
     return await tryRunnerRoute(params.device, current, {
       command: params.command,
       endpoint: params.endpoint,
       timeoutMs: params.timeoutMs,
       listenerPending: params.listenerPending,
       signal: params.signal,
-      attemptDeadline: params.attemptDeadline,
+      attemptDeadline,
       onUsbmuxUnattached: params.markUsbmuxUnattached,
       onError: (err) => {
         params.setLastError(err);
         // A usbmux-first attempt only learns its cached tunnel address after falling back, and a
         // stale one must still be invalidated.
-        if (params.device.kind === 'device' && current.cachedTunnelIp) {
+        if (current.cachedTunnelIp) {
           invalidateDeviceTunnelIpCache(params.device.id);
         }
       },
@@ -394,12 +408,16 @@ async function tryPrimaryRunnerRoute(params: {
   const response = await runRoute(route);
   if (response || route.kind !== 'usbmux') return { response, usedCachedTunnelIp };
 
-  // usbmux reported the device as unattached: resolve the CoreDevice tunnel
-  // route and try it within the same attempt instead of burning a retry.
-  const fallback = await params.resolveRoute(params.attemptDeadline?.remainingMs());
+  // A healthy wireless uptime can outlast the retry window, especially after the tunnel
+  // cache expires. Discovery, the first tunnel probe and any stale-address refresh share one limit.
+  const { tunnelDeadline } = params;
+  const fallback = await params.resolveRoute(tunnelDeadline.remainingMs());
   if (fallback.kind === 'usbmux') return { response: null, usedCachedTunnelIp };
   params.setRoute(fallback);
-  return { response: await runRoute(fallback), usedCachedTunnelIp: fallback.cachedTunnelIp };
+  return {
+    response: await runRoute(fallback, tunnelDeadline),
+    usedCachedTunnelIp: fallback.cachedTunnelIp,
+  };
 }
 
 async function tryRefreshedDeviceTunnel(
@@ -412,14 +430,17 @@ async function tryRefreshedDeviceTunnel(
     resolveRoute: RunnerRouteResolver;
     signal?: AbortSignal;
     attemptDeadline?: Deadline;
+    tunnelDeadline: Deadline;
     setRoute: (route: RunnerCommandRoute) => void;
     setLastError: (error: unknown) => void;
   },
   usedCachedTunnelIp: boolean,
 ): Promise<Response | null> {
-  if (params.device.kind !== 'device' || !usedCachedTunnelIp) return null;
+  if (!usedCachedTunnelIp) return null;
+  const { tunnelDeadline } = params;
+  if (tunnelDeadline !== params.attemptDeadline && tunnelDeadline.isExpired()) return null;
   invalidateDeviceTunnelIpCache(params.device.id);
-  const refreshed = await params.resolveRoute(params.attemptDeadline?.remainingMs(), true);
+  const refreshed = await params.resolveRoute(tunnelDeadline.remainingMs(), true);
   params.setRoute(refreshed);
   return await tryRunnerRoute(params.device, refreshed, {
     command: params.command,
@@ -427,7 +448,7 @@ async function tryRefreshedDeviceTunnel(
     timeoutMs: params.timeoutMs,
     listenerPending: params.listenerPending,
     signal: params.signal,
-    attemptDeadline: params.attemptDeadline,
+    attemptDeadline: tunnelDeadline,
     onError: params.setLastError,
   });
 }

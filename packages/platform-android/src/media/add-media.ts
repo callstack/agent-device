@@ -6,8 +6,6 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { deviceShellArgv, type ShellWord } from '@agent-device/kernel/device-shell';
 import { AppError, asAppError, type ReasonTable } from '@agent-device/kernel/errors';
 
-/** Android 11 to 13 scan this path but not its `/sdcard` link. */
-const PICTURES_DIRECTORY = '/storage/emulated/0/Pictures';
 /** The shell can write only to the gallery of this user. */
 const MAIN_USER = 0;
 /** `scan_file` takes a path from the shell since Android 11. */
@@ -23,16 +21,32 @@ const MEDIA_REASONS = {
   secondaryUser: { reason: 'media-android-secondary-user' },
   // Android read no width and height from the photo. The pushed file is removed again, or named in `leftOnDevice`.
   photoNotReadable: { reason: 'media-photo-not-readable' },
+  // Android read no width and height from the video, for example because it holds only sound. The pushed file is removed again, or named in `leftOnDevice`.
+  videoNotReadable: { reason: 'media-video-not-readable' },
 } as const satisfies ReasonTable<'media'>;
 
+/** Android 11 to 13 scan these paths but not their `/sdcard` links. */
+const GALLERY = {
+  photo: {
+    directory: '/storage/emulated/0/Pictures',
+    table: 'images',
+    notReadable: MEDIA_REASONS.photoNotReadable,
+  },
+  video: {
+    directory: '/storage/emulated/0/Movies',
+    table: 'video',
+    notReadable: MEDIA_REASONS.videoNotReadable,
+  },
+} as const satisfies Record<AddMediaInput['kind'], object>;
+
 /**
- * Adds one photo to the gallery and confirms it there. A photo that does not arrive is removed
- * again: a pushed file without a size stays in the gallery as an empty tile.
+ * Adds one photo or video to the gallery and confirms it there. A file that does not arrive is
+ * removed again: a pushed file without a size stays in the gallery as an empty tile.
  */
-export async function addAndroidPhoto(
+export async function addAndroidMedia(
   host: PlatformRuntimeHost,
   device: DeviceInfo,
-  photo: AddMediaInput,
+  media: AddMediaInput,
   signal: AbortSignal,
 ): Promise<AddMediaResult> {
   const shell = async (words: ShellWord[], shellSignal?: AbortSignal) =>
@@ -52,17 +66,18 @@ export async function addAndroidPhoto(
   );
   requireMainUser(await readNumber(['am', 'get-current-user'], 'Reading the Android user failed'));
 
-  const fileName = uniqueFileName(photo);
-  const devicePath = `${PICTURES_DIRECTORY}/${fileName}`;
+  const gallery = GALLERY[media.kind];
+  const fileName = uniqueFileName(media);
+  const devicePath = `${gallery.directory}/${fileName}`;
   try {
     requireExecSuccess(
       await host.androidTools.runAdb(
         device,
-        ['push', photo.path, devicePath],
+        ['push', media.path, devicePath],
         { allowFailure: true, timeoutMs: ADB_PUSH_TIMEOUT_MS },
         signal,
       ),
-      'Copying the photo to the device failed',
+      `Copying the ${media.kind} to the device failed`,
     );
     requireExecSuccess(
       await shell(
@@ -78,7 +93,7 @@ export async function addAndroidPhoto(
         ],
         signal,
       ),
-      'Scanning the photo into the gallery failed',
+      `Scanning the ${media.kind} into the gallery failed`,
     );
     const row = requireExecSuccess(
       await shell(
@@ -86,7 +101,7 @@ export async function addAndroidPhoto(
           'content',
           'query',
           '--uri',
-          'content://media/external/images/media',
+          `content://media/external/${gallery.table}/media`,
           '--projection',
           'width:height',
           '--where',
@@ -94,12 +109,12 @@ export async function addAndroidPhoto(
         ],
         signal,
       ),
-      'Reading the photo from the gallery failed',
+      `Reading the ${media.kind} from the gallery failed`,
     );
     if (!/\bwidth=[1-9]\d*, height=[1-9]/.test(row.stdout)) {
-      throw new AppError('COMMAND_FAILED', 'Android could not read the photo', {
-        reason: MEDIA_REASONS.photoNotReadable.reason,
-        hint: 'Check that the photo opens on this computer and is not cut off, then retry.',
+      throw new AppError('COMMAND_FAILED', `Android could not read the ${media.kind}`, {
+        reason: gallery.notReadable.reason,
+        hint: `Check that the ${media.kind} shows a picture on this computer and is not cut off, then retry.`,
       });
     }
   } catch (error) {
@@ -137,10 +152,10 @@ function requireMainUser(user: number): void {
   );
 }
 
-function uniqueFileName({ name, extension }: AddMediaInput): string {
+function uniqueFileName({ name, kind, extension }: AddMediaInput): string {
   const plainName = name
     .replaceAll(/[^A-Za-z0-9._-]+/g, '_')
     .replace(/^[._-]+/, '')
     .slice(0, MAX_NAME_LENGTH);
-  return `${plainName || 'photo'}-${randomUUID()}.${extension}`;
+  return `${plainName || kind}-${randomUUID()}.${extension}`;
 }

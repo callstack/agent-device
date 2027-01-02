@@ -184,8 +184,9 @@ async function finalizeGenericCommand(params: {
     noGesture: dispatchedGesture(command, data) ? undefined : params.heldSurface,
   });
 
-  // Strictly after the deferred-outcome markers so settle's first capture folds
-  // in the #1542 post-gesture stabilization, and after the recorded action so
+  // Strictly after the deferred-outcome markers so settle finds the #1542
+  // post-gesture stabilization this action owes (its first capture folds it in, or on
+  // Android its quiet window replaces it), and after the recorded action so
   // the session history keeps the ACTION's own timing rather than the
   // observation wait that followed it.
   if (params.observeSettle) {
@@ -218,7 +219,7 @@ function withReadinessWarning(
  */
 async function planGenericSettleObservation(params: {
   createCommandSurface: CreateDaemonCommandSurface;
-  sessionRef: SessionRef | undefined;
+  sessionRef: SessionRef;
   req: DaemonRequest;
   session: SessionState;
   sessionName: string;

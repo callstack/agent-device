@@ -61,6 +61,13 @@ export type RunnerPrewarmPolicy = Readonly<{
   awaitPrewarmAfterOpen: boolean;
 }>;
 
+/** A daemon that drives the device without XCTest starts no runner, whatever the plan holds. */
+export const NATIVE_ONLY_PREWARM_POLICY: RunnerPrewarmPolicy = Object.freeze({
+  runnerDemand: 'none',
+  shouldPrewarmRunner: false,
+  awaitPrewarmAfterOpen: false,
+});
+
 /**
  * Only a local Simulator has a runner-free observation path (the host AX bridge), so only it
  * consults the plan and never waits for runner readiness after the open: bridge observation does
@@ -143,6 +150,8 @@ export async function settleAppleOpen(
     observation?: LaunchObservationPort;
     answerConfirmation?: () => Promise<LaunchConfirmationAttempt>;
     redispatchLaunchUrl?: () => Promise<void>;
+    /** The device may hold this launch behind a confirmation that nothing here can read. */
+    confirmationUnreadable?: boolean;
   }>,
   timing: MutableOpenTiming,
 ): Promise<LaunchConfirmationOutcome | LaunchConfirmationAbsent | undefined> {
@@ -174,9 +183,22 @@ export async function settleAppleOpen(
       );
     }
   }
-  if (localIosSimulator && observed?.observation !== 'observable') {
-    await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
+  if (observed?.observation !== 'observable') {
+    if (launch.confirmationUnreadable) probeFailure = 'unsupported';
+    if (localIosSimulator) await host.clock.sleep(POST_OPEN_SETTLE_MS, binding.signal);
   }
+  recordLaunchObservation(timing, observed, startedAtMs);
+  // `applyAttemptReport` keeps the two arms exclusive, so this picks the final state directly.
+  if (report) return report;
+  if (probeFailure) return { launchConfirmationProbeFailure: probeFailure };
+  return undefined;
+}
+
+function recordLaunchObservation(
+  timing: MutableOpenTiming,
+  observed: LaunchObservation | undefined,
+  startedAtMs: number,
+): void {
   if (observed) {
     timing.postOpenObservation = observed.observation;
     if (observed.observation === 'probe-failed') {
@@ -184,10 +206,6 @@ export async function settleAppleOpen(
     }
   }
   timing.postOpenSettleDurationMs = Math.max(0, Date.now() - startedAtMs);
-  // `applyAttemptReport` keeps the two arms exclusive, so this picks the final state directly.
-  if (report) return report;
-  if (probeFailure) return { launchConfirmationProbeFailure: probeFailure };
-  return undefined;
 }
 
 /**

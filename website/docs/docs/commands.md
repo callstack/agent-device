@@ -119,6 +119,8 @@ Select a device:
 
 #### Run an Android app with apksim (experimental)
 
+The `apksim:<instance>` serial selects Google's simulator. For the separate [aglose/apksim](#use-agloseapksim-over-adb) project, use its ADB serial.
+
 Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device ignores the deprecated
 `android` command in the SDK `tools` directory. Agent Device sets
 `ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
@@ -218,7 +220,44 @@ Run `open <package>` to start the app again.
 After an attached app crashes, interactions fail with reason `android_apksim_control_unavailable`.
 Agent Device does not name a crash report for that app.
 
-Device claims and the daemon:
+#### Use aglose/apksim over ADB
+
+[aglose/apksim](https://github.com/aglose/apksim) runs the APK on your computer. Only run trusted APKs.
+For this local setup, install it on an Apple Silicon Mac with `brew install aglose/apksim/apksim`.
+Start it in one terminal with a fresh data slot group. Keep that process running.
+
+```bash
+apksim --headless --adb auto --data-slots demo01 ./app.apk
+```
+
+`agent-device devices` lists the instance as kind `device`, like a physical phone.
+Always pass the serial when you open the app so you select the correct worker.
+
+In another terminal, replace `localhost:62331` with the address printed by that launch and
+`com.example.myapp` with the APK's package name.
+
+```bash
+serial=localhost:62331
+adb connect "$serial"
+adb -s "$serial" get-state
+```
+
+Continue only if the command prints `device`.
+
+```bash
+agent-device open com.example.myapp --platform android --serial "$serial" --session demo01
+agent-device snapshot -i --session demo01
+agent-device screenshot demo01.png --session demo01
+```
+
+Close the session and disconnect only that serial. Stop the simulator in the first terminal with Ctrl+C.
+
+```bash
+agent-device close --session demo01
+adb disconnect "${serial:?}"
+```
+
+### Device claims and the daemon
 
 <!-- generated:command device -->
 
@@ -353,6 +392,7 @@ Exact behavior: `agent-device help close`.
 - ADB-backed Android: `open settings --relaunch` restarts the app that the intent opened. It fails when the intent matches more than one activity.
 - `close` stops the local Apple simulator or Android emulator that session's `open` booted, and reports it in `data.shutdown` — the same field `close --shutdown` reports. A device that was already running when the session opened keeps running unless you pass `--shutdown`. For an Apple simulator, the proof that `open` booted it is that open's own boot step performed the boot. When something else booted the simulator first, such as a concurrent `xcrun simctl boot`, plain `close` leaves it running and reports `boot-owner-unverified` in `warnings`. For an Android emulator, that stop is owed to the emulator process the session's `open` launched, which `close` checks first; when that process is gone or the host cannot answer for it, plain `close` leaves the emulator running and reports why in `warnings`. `close --shutdown` skips that check and stops the emulator anyway, then confirms the process its `open` launched exited; when the session recorded no emulator process, such as a session on an already-running emulator, there is no process to confirm and the command returns once the device was asked to stop. A daemon whose policy denies `device-shutdown` stops nothing: `close --shutdown` fails with `UNAUTHORIZED` and `error.details.reason: DAEMON_POLICY_DENIED`, and a plain `close` succeeds and says in `warnings` that it left the device running. Plain `close` never stops a physical or provider-owned device. Explicit provider shutdown follows the provider release action; with [Limrun](/docs/limrun), it can delete an instance.
 - When `close` or `open --relaunch` runs `am force-stop` on ADB-backed Android, it checks that the app has left the foreground before and after waiting for its stopped processes to exit. Each of these three waits has its own 10-second polling deadline. A foreground probe already in flight can finish after its deadline, so the command can take longer. If a wait expires, the command fails with `android-app-close-timeout`. If the command cannot list the app's processes, it fails with `android-process-probe-unavailable`. If that happens before the stop, the app keeps running. If `adb devices` returns a valid list that omits the session’s serial, plain `close` can still end that local session and release its claim. An empty list counts if ADB returned it successfully.
+- On ADB-backed Android, closing an app force-stops it and can cancel its alarms, even if it was already running. Android does not restore them when the app opens again; the app has to set them again. To keep the app running, never open it by name in that session: run `open` without an app, then a plain `close`.
 - To diagnose an Android foreground-close timeout (`details.phase: foreground`), inspect `details.foregroundObservations` and `details.initialProcessCount` in the JSON error. The observations retain at most the last five probes: `startMs` and `endMs` are milliseconds from the start of the foreground check, `remainingMs` is the budget left when the probe ends, and `result` is `target`, `other`, or `unknown`. The process count is read before force-stop. In the [session request log](/docs/sessions#find-a-sessions-logs-and-artifacts), the `android_close_foreground_fence` diagnostic records this history as `data.observations` with `data.initialProcessCount`. If a foreground probe throws, that diagnostic also retains the history with an `error` result for the failed probe; the command reports the probe failure.
 - On HarmonyOS, `open` reads the foreground app after the launch dispatch, for up to 5 seconds. When the opened app never holds the foreground, the open succeeds and `warnings` name it `open-not-foreground` with the app that holds the foreground, or the fact that no mission is foreground. A lock screen is a typical cause: unlock the device, then run the open again. When no read of the mission list succeeds in that budget, the warning says the probe could not read the device instead, and claims nothing about the app: check the device connection.
 - If a session holds a device claim and `close` cannot confirm its remaining cleanup, it keeps the session and its claim. Run `close` again with the same options to release the device, without `--save-script` if the first attempt saved the script. The same applies when `open --relaunch` cannot confirm its effects.
@@ -363,7 +403,7 @@ Simulator launch prompt:
 - `open <url>` does not answer the prompt when no earlier `open` named an app, including when an earlier URL open or a snapshot attach bound the session's app. Read its buttons with `alert get`, then run `alert accept --label "<open button>"`. Plain `alert accept` ranks English labels only, so it refuses the prompt in another language.
 - If another alert replaces the prompt before `open` taps it, `open` taps nothing and returns `launchConfirmationReason: alert-unrecognized`.
 - `launchConfirmation: "unanswered"` leaves the prompt on screen. For `launchConfirmationReason: url-owner-unresolved`, answer it with `alert accept --label "<open button>"`. For `alert-unrecognized`, read it with `alert get` first: it can be the app's own alert, such as a permission prompt.
-- `launchConfirmationProbeFailure` means `open` could not tell whether a prompt is up. Check with `alert get` before you retry.
+- `launchConfirmationProbeFailure` means `open` could not tell whether a prompt is up. If the value is `unsupported`, check the Simulator for a prompt before you retry. Otherwise, check with `alert get`.
 - `launch_confirmation_unanswered` means the app did not start after the prompt, or the prompt stayed up. Read its buttons with `alert get`, then answer it with `alert accept --label` or `alert dismiss --label` and the button's label.
 - `launch_confirmation_foreign_app` means another app owns the scheme (`details.foreignAppBundleId`). Dismiss the prompt with `alert dismiss --label "<cancel button>"` and pass a URL that your app handles.
 - `ios-simulator-openurl-timeout` means the Simulator did not answer the URL hand-off. It may still have received the URL, so check the screen, then retry or answer the prompt with `alert accept --label "<open button>"`.
@@ -1067,7 +1107,7 @@ Exact behavior: `agent-device help audit`.
 Wait for a duration, text, selector, strict absence, or stable UI.
 
 ```bash
-agent-device wait <ms>|text <text>|@ref|<selector>|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
+agent-device wait <ms>|text <text>|@ref|<selector>|absent text <text> [timeoutMs]|absent <selector> [timeoutMs]|stable [quietMs] [timeoutMs] [--timeout <ms>]
 ```
 
 Also accepts: [common options](#common-options): `--timeout <ms>`, `--depth, -d <depth>`, `--scope, -s <scope>`, `--raw`.
@@ -1135,7 +1175,7 @@ Handle system alerts:
 - On Android, an unrecognized or ambiguous button fails with `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
 - On Android, `accept` and `dismiss` press a button only after two reads 600 ms apart report it with the same label at the same position. A prompt that is still sliding in is not pressed where it was. If no two such reads agree within the alert window, they fail with `alert-button-moving`, and nothing is pressed.
 - With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
-- `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
+- On the iOS runner, `ALERT_NOT_ACTIVATED` means no button was activated (`details.dispatched: no`). `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
 - An `alert get` that fails with `runner_main_thread_timeout` does not mean there is no alert. Run `alert get` again.
 - A screen with no alert answers `alert get --json` with `status`: `none`, on every platform that serves `alert`. Branch on `status`, not on the message.
 - If a sheet or permission prompt is visible but `alert` reports none, run `snapshot -i -s "<visible label>"`, then `press @ref` on the visible button.
@@ -1250,6 +1290,10 @@ agent-device gesture tap 80 300 200 450 --count 20 --pause-ms 100 # repeated two
 
 A successful `click` or `press` means the action was sent to where the command found the target. It does not confirm that the element received it or that the screen changed. When the next step depends on it, add `--verify` (reports `changedFromBefore`), add `--settle` (returns the diff once the UI goes quiet), or follow with `wait <selector>`. Before you retry a failed interaction, see [Retry after a failed command](#retry-after-a-failed-command).
 
+With `--verify`, `evidence.changedFromBefore` can be `true` even when the digest stays the same. The digest covers node types, labels and identifiers. Verification also compares the `checked`, `selected` and `enabled` states that the snapshot reports. It compares `value` only outside text fields. A surface transition reports `true` without comparing nodes. Without a baseline, the field is absent.
+
+A switch flip counts when `checked` changes. A slider movement counts when the snapshot reports a new `value`. Android snapshots report `value` only for text fields, so moving a slider alone can leave `changedFromBefore` at `false`. An unrelated change such as a progress bar advancing can also give `true`.
+
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
 
 On iOS Simulator, the default simulator snapshot includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press by ref or selector on a row behind the strip fails with `tap_keyboard_occludes_target`. A raw-coordinate press still dispatches. If the last snapshot places the point behind the keyboard and outside its known controls, the command warns you.
@@ -1288,7 +1332,7 @@ agent-device fill <x> <y> <text> | fill <@ref|selector> <text> | fill <x y|@ref|
 
 | Option | What it does |
 | --- | --- |
-| `--delay-ms <ms>` | Delay between typed characters |
+| `--delay-ms <ms>` | Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50. |
 | `--record-as <VAR>` | Fill: send the live text but publish ${VAR} in an armed .ad recording |
 | `--text-stdin` | Fill: read the text from stdin (max 64 KiB, one trailing newline removed) instead of argv |
 | `--verify` | Capture cheap post-action evidence (AX digest, node counts, changedFromBefore) instead of a follow-up snapshot |
@@ -1311,7 +1355,7 @@ agent-device type <text> [--delay-ms <ms>]
 
 | Option | What it does |
 | --- | --- |
-| `--delay-ms <ms>` | Delay between typed characters |
+| `--delay-ms <ms>` | Delay between typed characters. Android sends text in bulk; for a one-time code split into boxes, type from the first box with 50. |
 
 Supported targets: [Type into the focused field](/docs/capabilities#interact-with-the-app).
 
@@ -1321,7 +1365,8 @@ Exact behavior: `agent-device help type`.
 
 - `fill` replaces the field value. `type` appends to the focused field: use `fill @ref "text"` to target a field, or `press @ref` then `type "text"`.
 - On an iOS simulator, `type "Now"` appends text to the focused reply field in an expanded notification. Press Send separately. If `type` detects an expanded notification but cannot confirm reply focus, it returns `TEXT_INPUT_NOT_FOCUSED` without typing or activating the app.
-- Use plain `fill` or `type` first. Add `--delay-ms` only when a debounced or search-as-you-type field misses characters.
+- On Android with ADB shell or the test IME, a split one-time code can lose digits before focus moves to the next box. Focus the first box (for example, `agent-device press 'id="otp-1"'`), then run `agent-device type 428193 --delay-ms 50`. `fill` can fail verification when no single box holds the full code.
+- Use plain `fill` or `type` first. Add `--delay-ms` only for split code boxes, or for a debounced or search-as-you-type field that misses characters.
 - `fill --text-stdin` keeps a secret out of process arguments. Pipe it with `printf %s`. Output shows the value as `${VAR}` with `--record-as <VAR>`, and as `[REDACTED]` otherwise. While script recording is armed, pass `--record-as <VAR>` or `--no-record`. Batch steps do not accept `--text-stdin`.
 - `--text-stdin` and `--record-as` keep the text out of agent-device's own output and scripts. On iOS, XCTest's own logs and `.xcresult` bundle can still hold typed text, so use test-only credentials. See [Security and trust](/docs/security-trust).
 - On iOS, a masked field that shows as many bullets as its placeholder can look empty after a failed clear, so `fill` can type next to the old text. Check the field after you fill a secure field.
@@ -1337,7 +1382,7 @@ Text-entry errors and what to do:
 - `TEXT_INPUT_COMMIT_NOT_OBSERVED` (iOS `type` with an empty read-back): the app may have consumed and cleared the input, or the entry may have been dropped. Text equal to the placeholder also reads back as empty. A masked field is not covered, because the runner treats password bullets as unreadable, not as empty. Inspect the resulting screen before entering more text.
 - `TEXT_INPUT_CLEAR_NOT_OBSERVED` (iOS `fill`): the old text was not cleared, so nothing was typed. Inspect with `snapshot -i`, then retry `fill`.
 - `TEXT_INPUT_SYNTHESIS_BUDGET_EXCEEDED` (iOS `fill`): the text is too long for one command, and nothing was typed. Fill up to the limit that the hint names, then append the rest with `type`. A longer timeout does not help.
-- `TEXT_ENTRY_MISMATCH` (iOS `fill`): the field shows dropped characters or no change. App masks and filters can cause this too (`5` into `$0.00` can show `$0.05`). Retry `fill` only if the field needs correction, with the `--delay-ms` value from the error hint.
+- `TEXT_ENTRY_MISMATCH` (iOS `fill`): the field shows dropped characters or no change. App masks and filters can cause this too (`5` into `$0.00` can show `$0.05`). On a replacement `fill` of a readable field that does not show its placeholder string, `details.actual` reports the value the field holds (`${VAR}` or `[REDACTED]` for sensitive fills); it is absent when the field cannot be read or shows its placeholder string. Retry `fill` only if the field needs correction, with the `--delay-ms` value from the error hint.
 
 When the error asks you to correct a field value, use `fill` to replace its contents.
 
@@ -2067,13 +2112,13 @@ agent-device push com.example.app '{"action":"com.example.app.PUSH","extras":{"t
 
 <!-- generated:command media -->
 
-Add a photo to the device gallery.
+Add a photo or video to the device gallery.
 
 ```bash
 agent-device media add <path>
 ```
 
-Supported targets: [Add a photo to the gallery](/docs/capabilities#system-and-hardware).
+Supported targets: [Add a photo or video to the gallery](/docs/capabilities#system-and-hardware).
 
 Exact behavior: `agent-device help media`.
 
@@ -2082,15 +2127,16 @@ Exact behavior: `agent-device help media`.
 ```bash
 agent-device media add ./receipt.jpg
 agent-device media add ./avatar.png --platform ios
+agent-device media add ./clip.mp4
 ```
 
-- `media add` puts one local JPEG or PNG in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
-- The content of the file decides whether it is a photo, not its name. A missing file or a file that is not a JPEG or PNG fails with `INVALID_ARGS` before anything is sent. The command does not check that the photo is complete.
-- It never replaces a photo, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
-- On Android, the command succeeds only after the gallery reports a width and a height for the photo. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable`. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does.
-- The gallery sorts the photo by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A photo sent to a remote daemon gets the date of the upload instead.
+- `media add` puts one local JPEG or PNG photo, or one MP4 or MOV video, in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
+- The first bytes of the file decide what it is, not its name. A missing file, or a file that does not start as a JPEG, PNG, MP4, or MOV, fails with `INVALID_ARGS` before anything is sent. HEIC and AVIF photos and M4V and 3GP videos are refused. The command does not check that the file is complete.
+- It never replaces a photo or video, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
+- On Android, the command succeeds only after the gallery reports a width and a height for the file. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable` or `media-video-not-readable`. A video with only sound has no width and height. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does, also for a video with only sound.
+- The gallery sorts a photo or video by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A file sent to a remote daemon gets the date of the upload instead.
 - An `.ad` recording keeps the path as you typed it. A relative path is resolved from the directory where you run `replay`, not from the script.
-- With a remote daemon, the client uploads the photo, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
+- With a remote daemon, the client uploads the file, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
 - Android 10 and older fail with `media-android-version-unsupported`. When a second Android user is in the foreground, the command fails with `media-android-secondary-user`, because adb reaches only the gallery of the main user. Physical iPhones and iPads, Android TV, hosted provider devices other than Limrun, and every other platform refuse the command.
 
 ## App event triggers (app hook)
@@ -2636,7 +2682,7 @@ agent-device metro reload --metro-host localhost --metro-port 8081
 agent-device metro reload --bundle-url "http://localhost:8081/index.bundle?platform=ios"
 ```
 
-- `metro reload` asks connected React Native dev builds to reload JavaScript without restarting the native process, like pressing `r` in the Metro terminal.
+- `metro reload` asks connected React Native dev builds to reload JavaScript without restarting the native process, like pressing `r` in the Metro terminal. If Metro answers that no app is connected, it fails with `details.reason: 'metro_no_app_connected'` and reloads nothing. Open the app again with `--relaunch` and the same options you opened it with, such as `--session` and `--metro-port`.
 - Before publishing a public or proxy address, `metro prepare` checks that the server reports a running packager and a project root matching `--project-root` (defaulting to the current directory), its parent or a child. For a local server on Android ADB or Limrun iOS, use `open <app> --metro-port 8085`.
 - Without flags, it reloads the dev server the session bound through `metro prepare` or `open`'s Metro hints. When no session bound one, and the daemon that answered `open` reported the session's device as one of its own local devices, it next uses the dev-server address the app itself stored (an iOS simulator only) when a dev server there serves this project, then a local dev server whose reported project root is this directory or a parent or child of it. Run it from the project's own directory, or pass `--metro-port`, because a local search matches the working directory. If neither local lookup resolves, it fails with `details.reason: 'metro_dev_server_unresolved'`; a provider device, a device inherited from an earlier request, or an app-less session retains the existing `localhost:8081` default. A reused session name never reloads a previous project's server.
 - Use `open <app> --relaunch` instead when the app is not connected to Metro, the reload fails, or the native process must restart. See `agent-device help metro` for the binding rules.
@@ -3084,7 +3130,9 @@ A connect is never resumed. If it times out, is interrupted, or the process stop
 
 Use `AGENT_DEVICE_CLOUD_BASE_URL` for a custom cloud session API endpoint. Cloud API URLs require HTTPS or loopback HTTP by default. If you already protect the route, set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` in the CLI process to allow plain HTTP to a non-loopback cloud API URL. Device endpoints require TLS or loopback for local testing. If you use an API key with a custom origin, set `AGENT_DEVICE_CLOUD_API_KEY_ORIGIN` to that origin for both commands. A session lookup or release that returns 404 leaves the local record in place. If the origin answers with a redirect, a web page, or a successful response that is not JSON, the command fails at once with `cloud_api_unexpected_answer`, which names the origin and HTTP status. A 5xx answer, web page or not, counts as temporary instead. Set `AGENT_DEVICE_CLOUD_BASE_URL` to the cloud API origin. Such an answer to a session start does not prove that nothing started: `connect` still looks the session up and tries to end it, and reports `cleanup: unconfirmed` until the cloud API confirms. `disconnect` records a release only from an empty 202 or 204, or a reply that shows the session ended.
 
-An installed plugin package can drive a cloud session when its provider declares hosted attachment support. `connect cloud` offers the cloud API each such package, so automatic selection never picks a session the CLI cannot drive. The session runs in its own local daemon, which loads only the package the session names and gives it only the session's scoped credential. If the package is missing, inactive, or incompatible, `connect` fails with `cloud_plugin_required` and names the package in `error.details.package`. Install or update the package and retry. `disconnect` ends the cloud session even when the package is no longer installed.
+An installed plugin package can drive a cloud session when its provider declares hosted attachment support. `connect cloud` offers the cloud API each such package, so automatic selection never picks a session the CLI cannot drive. The session runs in its own local daemon, which loads only the package the session names and gives it only the session's scoped credential. That daemon stops about a minute after its booking ends. If the package is missing, inactive, or incompatible, `connect` fails with `cloud_plugin_required` and names the package in `error.details.package`. Install or update the package and retry. `disconnect` ends the cloud session even when the package is no longer installed.
+
+By default, the daemon ends an idle session after five minutes without commands, which also stops port forwarding and log capture. To restore them, run `open <app> --metro-port <port>`, then `logs start`. If the provider plugin declares `keepsIdleDevice`, the session stays open until its credential ends, at the latest at the booking deadline. Renewing the credential restarts the daemon, which then uses the new end.
 
 The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session's local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it.
 

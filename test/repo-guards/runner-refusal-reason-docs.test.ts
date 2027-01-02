@@ -34,7 +34,11 @@ const reasonTable = (
 ) => ({ name, relativePath, kind, surfaces });
 
 const REASON_TABLES = [
-  reasonTable('RUNNER_ERROR_CODES', 'packages/apple-runner/src/runner-contract.ts', 'runnerCodes'),
+  reasonTable(
+    'RUNNER_ERROR_CODES',
+    'packages/apple-runner/src/runner-error-codes.ts',
+    'runnerCodes',
+  ),
   reasonTable('PRE_DISPATCH_REFUSAL_REASONS', 'packages/kernel/src/errors.ts', 'table'),
   reasonTable('SCROLL_REASONS', 'packages/contracts/src/scroll-reasons.ts', 'table'),
   reasonTable(
@@ -110,6 +114,9 @@ test('the extractors read every member and reject unsupported ones instead of dr
     /RUNNER_ERROR_CODES row RUNNER_BUSY must write its reason as a literal or read it from a reason table row/,
   );
   expectRead(codes("'runner_busy'"), 'RUNNER_ERROR_CODES', 'runnerCodes', ['runner_busy']);
+  expectRead(codes("'runner_busy' satisfies string"), 'RUNNER_ERROR_CODES', 'runnerCodes', [
+    'runner_busy',
+  ]);
   for (const row of [
     'RUNNER_BUSY: BUSY_ROW',
     'RUNNER_BUSY: { ...BUSY_ROW }',
@@ -164,10 +171,11 @@ function readRunnerCodeReasons(
     const row = readRunnerCodeRow(name, property);
     const reason = row.properties.find((member: any) => member.key.name === 'reason');
     if (reason === undefined) return [];
-    if (reason.value.type === 'Literal' && typeof reason.value.value === 'string') {
-      return [reason.value.value];
+    const value = unwrapAssertion(reason.value);
+    if (value.type === 'Literal' && typeof value.value === 'string') {
+      return [value.value];
     }
-    const [table, member, field] = memberPath(reason.value) ?? [];
+    const [table, member, field] = memberPath(value) ?? [];
     const found = tables
       .find((candidate) => candidate.name === table)
       ?.rows.find((candidate) => candidate.member === member);

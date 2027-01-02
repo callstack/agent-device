@@ -296,6 +296,31 @@ test('a journaled alert choice refusal keeps the alert it saw, like a live one',
   });
 });
 
+test('a journaled TEXT_ENTRY_MISMATCH keeps its scrubbed actual read-back, like a live one', async () => {
+  const { result } = await runRecovery({
+    scrubText: (value) => value.replaceAll('tok-', '[SCRUBBED]-'),
+    script: [
+      {
+        kind: 'ok',
+        data: {
+          lifecycleState: 'failed',
+          lifecycleErrorCode: 'TEXT_ENTRY_MISMATCH',
+          lifecycleErrorMessage: 'text entry read-back did not match the requested text',
+          lifecycleErrorActual: 'tok-12345',
+        },
+      },
+    ],
+  });
+
+  await assert.rejects(result, (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.code, 'TEXT_ENTRY_MISMATCH');
+    assert.equal(error.details?.runnerErrorCode, 'TEXT_ENTRY_MISMATCH');
+    assert.equal(error.details?.actual, '[SCRUBBED]-12345');
+    return true;
+  });
+});
+
 test('a journaled RUNNER_WEDGED keeps its fatal code and stays unretriable', async () => {
   const { result } = await runRecovery({
     script: [

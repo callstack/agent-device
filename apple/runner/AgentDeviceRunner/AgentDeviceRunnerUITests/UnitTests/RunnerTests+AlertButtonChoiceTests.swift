@@ -444,7 +444,7 @@ extension RunnerTests {
   @MainActor
   func testLabeledAlertChoiceReportsTheDeadlineWhenACandidateReadOvershoots() throws {
     var candidateReads = 0
-    try assertLabeledAlertRefusal(expectedCode: RunnerPassThroughErrorCode.alertDeadlineExceeded) { _ in
+    try assertLabeledAlertRefusal(expectedCode: RunnerWireErrorCode.alertNotActivated) { _ in
       alertButtonCandidateReadForTesting = { _, _, _ in
         candidateReads += 1
         throw ModalReadFailure.deadlineExceeded
@@ -483,7 +483,7 @@ extension RunnerTests {
       alert, action: "accept", label: "Allow", deadline: Date().addingTimeInterval(3)
     )
     XCTAssertFalse(response.ok)
-    XCTAssertEqual(response.error?.code, RunnerPassThroughErrorCode.alertDeadlineExceeded)
+    XCTAssertEqual(response.error?.code, RunnerWireErrorCode.alertNotActivated)
     XCTAssertEqual(reportedReads, 2, "the deadline must come from the final check's own read")
   }
 

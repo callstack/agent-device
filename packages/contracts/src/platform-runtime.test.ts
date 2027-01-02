@@ -188,6 +188,30 @@ test('binding narrowing requires every conditionally available operation impleme
   );
 });
 
+test('binding narrowing treats omitted preferred and conditional facts as unavailable', () => {
+  const binding = testBinding({
+    inspect: { available: true },
+    inspectFast: { available: true },
+    inspectConditional: { available: true },
+    mutate: { available: true },
+  });
+  const mutableFacts = binding.facts.operations as Record<string, unknown>;
+  delete mutableFacts.inspectFast;
+  delete mutableFacts.inspectConditional;
+
+  const runtime = narrowDeviceBinding(binding, inspectUse);
+  assert.equal(runtime.facts.inspectFast.available, false);
+  assert.equal(runtime.operations.inspectFast, undefined);
+  assert.equal(runtime.facts.inspectConditional.available, false);
+  assert.equal(runtime.operations.inspectConditional, undefined);
+
+  delete mutableFacts.inspect;
+  assert.throws(
+    () => narrowDeviceBinding(binding, inspectUse),
+    (error) => error instanceof AppError && error.details?.reason === 'runtime-contract-invalid',
+  );
+});
+
 function testBinding(
   facts: DeviceBinding<TestOperations>['facts']['operations'],
 ): DeviceBinding<TestOperations> {

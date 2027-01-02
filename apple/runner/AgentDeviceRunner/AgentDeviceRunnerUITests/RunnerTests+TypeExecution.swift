@@ -168,18 +168,7 @@ extension RunnerTests {
       return textEntryFailureResponse(failure)
     }
     if textResult.verified == false {
-      return Response(
-        ok: false,
-        error: ErrorPayload(
-          code: RunnerPassThroughErrorCode.textEntryMismatch,
-          message: "text entry read-back did not match the requested text",
-          hint: textEntryMode == .replacement
-            ? Self.replacementMismatchHint(
-              observedText: textResult.observedText, placeholderText: textResult.placeholderText
-            )
-            : nil
-        )
-      )
+      return Self.textEntryMismatchResponse(textEntryMode: textEntryMode, textResult: textResult)
     }
 #if os(iOS)
     if observeKeyboard {
@@ -225,6 +214,29 @@ extension RunnerTests {
       )
     }
     return Response(ok: true, data: data)
+  }
+
+  /// Formats a `TEXT_ENTRY_MISMATCH` reply. Only a replacement fill on a readable, unambiguous
+  /// field publishes `actual`; a field showing its placeholder string omits `actual`, like an
+  /// unreadable field, and keeps the placeholder hint.
+  static func textEntryMismatchResponse(
+    textEntryMode: TextTypingRepairMode,
+    textResult: TextEntryResult
+  ) -> Response {
+    let isReplacement = textEntryMode == .replacement
+    return Response(
+      ok: false,
+      error: ErrorPayload(
+        code: RunnerPassThroughErrorCode.textEntryMismatch,
+        message: "text entry read-back did not match the requested text",
+        hint: isReplacement
+          ? Self.replacementMismatchHint(
+            observedText: textResult.observedText, placeholderText: textResult.placeholderText
+          )
+          : nil,
+        actual: isReplacement && textResult.placeholderText == nil ? textResult.observedText : nil
+      )
+    )
   }
 
   /// A field that reads back empty after the text was typed never received it. The usual cause is

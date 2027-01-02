@@ -638,6 +638,12 @@
     "dispatched": "unknown"
   },
   {
+    "id": "web-agent-browser.paced-type-third-character-refused",
+    "producer": "web-agent-browser",
+    "trigger": "a type with a delay whose first two characters returned and whose third the backend refused: the field already took text, so the failure reports unknown with details.dispatchedSteps 2",
+    "dispatched": "unknown"
+  },
+  {
     "id": "web-agent-browser.fill-selection-refused",
     "producer": "web-agent-browser",
     "trigger": "a coordinate fill whose click (move, down, up) returned and whose in-page selection the backend refused: the page already took the click, so the failure reports unknown with details.dispatchedSteps 3",

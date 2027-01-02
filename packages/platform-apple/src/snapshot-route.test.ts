@@ -442,14 +442,14 @@ test('a bridge still being prepared sends only that capture to the runner', asyn
   expect(second.warnings).toEqual(pending);
 });
 
-// Each refusal below is evidence about the screen, not the app generation: a rotated system surface
-// (#2612), a permission alert over the app, or a window that does not fill the screen (#3844). It is
-// gone after the next keystroke, tap, or resize, so it must cost only the captures it covers.
+// A transient screen condition must not retire the app generation. After a tap or resize,
+// the same process can be observable again (#2612, #3844).
 test.for([
   [
     'window-coordinate-space-unresolved',
     "which reports captured geometry in the app's own orientation space",
   ],
+  ['foreground-owner-unavailable', 'while accessibility had no registered foreground owner'],
   ['foreground-owner-unverified', 'while another surface owned the foreground'],
   ['foreground-owner-changed', 'while another surface owned the foreground'],
   ['snapshot-tree-changed', 'while the screen changed during the bridge read'],

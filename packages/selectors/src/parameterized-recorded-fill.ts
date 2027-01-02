@@ -607,9 +607,14 @@ function redactTextField(entry: unknown, field: string, placeholder: string): un
   return isRecord(entry) ? { ...entry, ...placeholderFields(entry, [field], placeholder) } : entry;
 }
 
-/** A backend fill failure is typed by `failureReason`; only that shape carries read-back text. */
+/** A backend fill failure carries read-back text under `failureReason` or `TEXT_ENTRY_MISMATCH`. */
 export function redactFillFailureReadBack(details: unknown, placeholder: string): unknown {
-  if (!isRecord(details) || typeof details.failureReason !== 'string') return details;
+  if (
+    !isRecord(details) ||
+    (typeof details.failureReason !== 'string' && details.runnerErrorCode !== 'TEXT_ENTRY_MISMATCH')
+  ) {
+    return details;
+  }
   const nodes = Object.fromEntries(
     FAILURE_INPUT_NODE_FIELDS.flatMap((field) => {
       const node = details[field];
@@ -618,10 +623,23 @@ export function redactFillFailureReadBack(details: unknown, placeholder: string)
         : [];
     }),
   );
+  const runner =
+    isRecord(details.runner) && isRecord(details.runner.error)
+      ? {
+          runner: {
+            ...details.runner,
+            error: {
+              ...details.runner.error,
+              ...placeholderFields(details.runner.error, FAILURE_READ_BACK_FIELDS, placeholder),
+            },
+          },
+        }
+      : {};
   return {
     ...details,
     ...placeholderFields(details, FAILURE_READ_BACK_FIELDS, placeholder),
     ...nodes,
+    ...runner,
   };
 }
 

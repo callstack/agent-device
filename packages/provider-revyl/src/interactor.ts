@@ -25,6 +25,7 @@ import {
 import type { PermissionAction } from '@agent-device/contracts/settings-catalog';
 import {
   AppError,
+  asAppError,
   discloseDispatch,
   discloseDispatchAfterSteps,
   REQUEST_CANCELED_REASONS,
@@ -37,7 +38,7 @@ import {
   revylPermission,
   unsupported,
 } from './interaction-support.ts';
-import type { RevylSession } from './revyl-session.ts';
+import { readRevylScreenSize, type RevylScreenSize, type RevylSession } from './revyl-session.ts';
 import { captureRevylSnapshot, createRevylSnapshotReader } from './snapshot.ts';
 
 /** Why a Revyl interaction cannot run or be trusted. */
@@ -286,7 +287,7 @@ class RevylInteractor implements Interactor {
   ): Promise<Record<string, unknown>> {
     const durationMs = options?.durationMs;
     if (durationMs !== undefined) this.requireDragDuration(durationMs);
-    const screen = this.session.screen;
+    const screen = await this.scrollScreen();
     if (!screen) {
       throw new AppError(
         'COMMAND_FAILED',
@@ -294,6 +295,7 @@ class RevylInteractor implements Interactor {
         {
           reason: REVYL_INTERACTOR_REASONS.viewportUnavailable.reason,
           runId: this.session.runId,
+          dispatched: 'no',
         },
       );
     }
@@ -321,6 +323,21 @@ class RevylInteractor implements Interactor {
       ...(durationMs === undefined ? {} : { durationMs }),
       backend: 'revyl-device-proxy',
     };
+  }
+
+  /**
+   * The screen `/drag` measures its points in. iOS points follow the screen as it turns, so its size
+   * is read again for each scroll. Android points stay those of the upright screen. The read comes
+   * before the drag, so when it fails nothing was sent to the device.
+   */
+  private async scrollScreen(): Promise<RevylScreenSize | undefined> {
+    const { client, platform, runId, screen } = this.session;
+    if (platform !== 'ios') return screen;
+    try {
+      return readRevylScreenSize(await client.getWorkerHealth(runId, this.signal)) ?? screen;
+    } catch (error) {
+      throw discloseDispatch(asAppError(error), 'no');
+    }
   }
 
   /**

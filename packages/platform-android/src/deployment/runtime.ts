@@ -19,7 +19,7 @@ import {
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { ensureAndroidReady } from '../readiness/runtime.ts';
-import { addAndroidPhoto } from '../media/add-photo.ts';
+import { addAndroidMedia } from '../media/add-media.ts';
 import { classifyAndroidAppTarget } from '../open-target.ts';
 import {
   inferAndroidAppName,
@@ -86,7 +86,7 @@ export function createAndroidAppDeploymentOperations(params: {
     ...(facts.addMedia.available
       ? {
           addMedia: async (input: AddMediaInput) =>
-            await addAndroidPhoto(host, device, input, signal),
+            await addAndroidMedia(host, device, input, signal),
         }
       : {}),
   });

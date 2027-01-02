@@ -64,7 +64,10 @@ import { createAppleNavigationOperations } from './navigation/runtime.ts';
 import { createAppleSystemOperations } from './system/runtime.ts';
 import { appleFoldableFacts, createAppleFoldableOperations } from './foldable/runtime.ts';
 import { bindAppleFindTextRuntime, bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
-import { bindAppleQuerySelectorRuntime } from './runtime-selector-query.ts';
+import {
+  bindAppleQuerySelectorRuntime,
+  bindAppleReadTouchReceiverRuntime,
+} from './runtime-selector-query.ts';
 import {
   macOsHelperSurface,
   readMacOsAppBackend,
@@ -72,8 +75,13 @@ import {
 } from '@agent-device/contracts/session';
 import { macOsDesktop } from './core/macos-desktop.ts';
 import { isMacOsLeafInstalled } from './macos-leaf.ts';
-import { applyWatchOsOperationFacts, bindWatchOsOperations } from './os/watchos/facts.ts';
+import { applyWatchOsOperationFacts } from './os/watchos/facts.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
+import {
+  applyNativeOnlyOperationFacts,
+  isNativeOnlyIosSimulator,
+  NATIVE_ONLY_SCREENSHOT_BACKENDS,
+} from './simulator-native-only.ts';
 
 const owner = localRuntimeOwner('apple');
 const available = Object.freeze({ available: true } as const);
@@ -191,7 +199,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
     isMacOs(device)
       ? (resolvedMacOsAppBackend ??= readMacOsAppBackend((name) => host.hostEnvironment.env[name]))
       : 'xctest';
-  const inspectFacts = async (device: DeviceInfo) => {
+  const inspectLeafFacts = async (device: DeviceInfo) => {
     const logs = await appLogs.inspectFacts(device);
     const deployment = appleAppDeploymentFacts(device);
     const leafRecordingFacts = appleScreenRecordingFacts(device);
@@ -248,6 +256,13 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       }),
     });
   };
+  const inspectFacts = async (device: DeviceInfo) => {
+    const facts = await inspectLeafFacts(device);
+    return Object.freeze({
+      ...facts,
+      operations: applyNativeOnlyOperationFacts(device, facts.operations),
+    });
+  };
   return Object.freeze({
     owner,
     ownsDevice: (device) => device.platform === 'apple',
@@ -279,6 +294,14 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             signal: request.scope.signal,
           }),
       );
+      const touchReceiverOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
+        facts.operations.readTouchReceiver,
+        () =>
+          bindAppleReadTouchReceiverRuntime({
+            device: request.device,
+            signal: request.scope.signal,
+          }),
+      );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
         facts.operations.accessibilityAudit,
         () => ({
@@ -303,6 +326,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
         ...debugCrashesOperations,
         ...appStateOperations,
         ...selectorQueryOperations,
+        ...touchReceiverOperations,
         ...logs.operations,
         ...createAppleAppDeploymentOperations({
           host,
@@ -350,14 +374,18 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
               device: request.device,
               signal: request.scope.signal,
               resolveInteractor: host.localInteractors.resolve,
-              captureCapabilities: (options) =>
-                appleScreenshotCaptureCapabilities(
+              captureCapabilities: (options) => ({
+                ...appleScreenshotCaptureCapabilities(
                   request.device,
                   options,
                   isMacOs(request.device)
                     ? macOsHelperSurface(options.surface, macOsAppBackend(request.device))
                     : undefined,
                 ),
+                ...(isNativeOnlyIosSimulator(request.device)
+                  ? NATIVE_ONLY_SCREENSHOT_BACKENDS
+                  : {}),
+              }),
             }),
           ),
         ),
@@ -467,12 +495,19 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
             await host.deviceShutdown.apple.shutdownTarget(request.device, request.scope.signal),
         })),
       };
+      const restricted =
+        request.device.appleOs === 'watchos' || isNativeOnlyIosSimulator(request.device);
+      const admitted: Readonly<Record<string, RuntimeOperationFact>> = facts.operations;
       return Object.freeze({
         device: logs.device,
         owner,
         facts,
         operations: Object.freeze(
-          bindWatchOsOperations(request.device, facts.operations, operations),
+          restricted
+            ? Object.fromEntries(
+                Object.entries(operations).filter(([name]) => admitted[name]?.available === true),
+              )
+            : operations,
         ),
         [Symbol.asyncDispose]: async () => await logs[Symbol.asyncDispose](),
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;

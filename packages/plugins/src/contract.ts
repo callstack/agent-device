@@ -149,6 +149,11 @@ export type HostedAttachmentSupport = Readonly<{
    */
   platforms?: readonly CloudPlatform[];
   /**
+   * The provider never stops an idle booked device. Core then keeps the session until its credential
+   * ends, at the latest at the booking deadline, instead of for the idle window.
+   */
+  keepsIdleDevice?: boolean;
+  /**
    * Validates the input without I/O and returns the facts core cannot read from the booking: the
    * target, and `assignment`, a stable identity of the assigned device built from nonsecret `data`.
    * A renewal must answer with the same assignment. Throw a typed error for input this provider

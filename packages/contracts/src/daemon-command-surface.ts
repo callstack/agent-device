@@ -190,6 +190,7 @@ export type DaemonWaitTarget =
       recordedLandmark?: TargetAnnotationV1;
     }
   | { kind: 'absent'; selector: string; timeoutMs?: number | null }
+  | { kind: 'absent-text'; text: string; timeoutMs?: number | null }
   | { kind: 'stable'; quietMs?: number | null; timeoutMs?: number | null };
 
 export type DaemonWaitOptions = CommandContext &

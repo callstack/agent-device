@@ -42,6 +42,8 @@ export type LeaseRegistryOptions = {
   defaultLeaseTtlMs?: number;
   minLeaseTtlMs?: number;
   maxLeaseTtlMs?: number;
+  /** A fixed end for every lease, which replaces its inactivity window. Renewal never moves it. */
+  leaseEndsAt?: number;
   providerSessionRetentionMs?: number;
   now?: () => number;
   onLeaseExpired?: (
@@ -381,7 +383,7 @@ export function leaseRunBindingKey(
 
 export function createDeviceLease(
   request: NormalizedAllocateLeaseRequest,
-  leaseTtlMs: number,
+  expiresAt: number,
   now: number,
   leaseId = crypto.randomBytes(16).toString('hex'),
 ): DeviceLease {
@@ -396,7 +398,7 @@ export function createDeviceLease(
     ...(request.retainOnClose ? { retainOnClose: true as const } : {}),
     createdAt: now,
     heartbeatAt: now,
-    expiresAt: now + leaseTtlMs,
+    expiresAt,
   };
 }
 

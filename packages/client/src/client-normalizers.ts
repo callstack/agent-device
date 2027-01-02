@@ -465,6 +465,7 @@ function readLaunchConfirmationProbeFailure(
   switch (value) {
     case 'alert-read':
     case 'alert-accept':
+    case 'unsupported':
     case 'runner':
       return value;
     default:

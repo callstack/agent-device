@@ -1,5 +1,6 @@
 import {
   bindAppleRunnerHost,
+  prewarmAppleRunnerCache as prewarmCache,
   resolveRunnerRequestSignal,
   runnerCommandSurfacePolicy,
   runAppleRunnerCommand as runHostBoundAppleRunnerCommand,
@@ -18,6 +19,15 @@ import { appleRunnerHost } from './runner-host.ts';
  * host-free helpers from the package façade when no host binding is needed.
  */
 bindAppleRunnerHost(appleRunnerHost);
+
+export async function prewarmAppleRunnerCache(
+  device: DeviceInfo,
+  options?: Parameters<typeof prewarmCache>[1],
+) {
+  const { isNativeOnlyIosSimulator } = await import('../simulator-native-only.ts');
+  if (!options?.propagateError && isNativeOnlyIosSimulator(device)) return;
+  await prewarmCache(device, options);
+}
 
 /**
  * Sends `command` to the runner. A command that resolves a screen names the lit panel for a
@@ -62,7 +72,6 @@ export {
   listUsbmuxDeviceUdids,
   notifyIosRunnerAppRelaunched,
   prepareIosRunner,
-  prewarmAppleRunnerCache,
   prewarmIosRunnerSession,
   readRunnerSessionLiveness,
   readStaleRunnerLease,

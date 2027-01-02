@@ -182,6 +182,7 @@ test('the operations stated by name equal what each family facts builder produce
     ...selectorObservationRuntimeOperationFacts({
       findText: cell('snapshot'),
       querySelector: cell('snapshot'),
+      readTouchReceiver: cell('snapshot'),
     }),
     ...viewportRuntimeOperationFacts({ setViewport: cell('viewport') }),
     ...focusRuntimeOperationFacts({ focus: cell('focus') }),
