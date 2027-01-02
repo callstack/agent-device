@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import type { IncomingMessage } from 'node:http';
 import https from 'node:https';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { test } from 'vitest';
 import { AppError } from '@agent-device/kernel/errors';
 import {
@@ -78,6 +78,49 @@ test('readNodeHttpRequestBody returns bytes and preserves the caller error messa
   assert.deepEqual(accepted, [6]);
   // The refusal leaves the request intact for its response owner to end.
   assert.equal((oversized as unknown as Readable).destroyed, false);
+});
+
+for (const rest of ['late', undefined]) {
+  const moment = rest === undefined ? 'end' : 'next chunk';
+  test(`readNodeHttpRequestBody refuses a body at its ${moment} once the signal aborts`, async () => {
+    const request = Object.assign(new PassThrough(), { headers: {} });
+    const expiry = new AbortController();
+    const reason = new AppError('COMMAND_FAILED', 'expired');
+    const accepted: number[] = [];
+    const reading = readNodeHttpRequestBody(
+      request as unknown as IncomingMessage,
+      11,
+      'body exceeded',
+      (bytes) => {
+        accepted.push(bytes);
+        expiry.abort(reason);
+        if (rest === undefined) request.end();
+        else request.write(rest);
+      },
+      expiry.signal,
+    );
+    request.write('first');
+    await assert.rejects(reading, reason);
+    assert.deepEqual(accepted, [5], 'nothing was collected after the abort');
+    if (rest !== undefined) assert.equal(request.destroyed, false);
+  });
+}
+
+test('readNodeHttpRequestBody leaves a request alone when its signal aborted before the read', async () => {
+  const request = Object.assign(new PassThrough(), { headers: { 'content-length': '12' } });
+  request.resume();
+  const reason = new AppError('COMMAND_FAILED', 'expired');
+  await assert.rejects(
+    readNodeHttpRequestBody(
+      request as unknown as IncomingMessage,
+      11,
+      'body exceeded',
+      undefined,
+      AbortSignal.abort(reason),
+    ),
+    reason,
+  );
+  assert.equal(request.readableFlowing, true);
 });
 
 test('readNodeHttpRequestBody refuses a declared length over the bound before reading', async () => {

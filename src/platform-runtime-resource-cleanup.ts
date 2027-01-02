@@ -65,6 +65,8 @@ export function createPlatformResourceCleanup(
       });
     },
     async stopKeptExecutionHost(device) {
+      // The open's launch observation may have left its helper for a snapshot that never ran.
+      if (device.platform === 'android') return await stopAndroidHostSnapshotHelper(device);
       if (!isCoreDeviceHandheld(device)) return;
       const { stopIosRunnerSession } =
         await import('@agent-device/platform-apple/runner/operations');

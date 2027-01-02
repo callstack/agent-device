@@ -32,6 +32,7 @@ import {
   markAndroidSnapshotHelperSessionDead,
   recordAndroidHelperProducer,
   requireHelperAdmission,
+  runAndroidHelperOperation,
   recordAndroidSnapshotHelperReusedCapture,
   retireFailedAndroidSnapshotHelperSession,
   stopAndroidSnapshotHelperSession,
@@ -123,6 +124,21 @@ async function captureFromHeldSession(
       },
     });
     return undefined;
+  }
+}
+
+/**
+ * Admits one read. An idle helper ends by itself, so one that the read borrowed can be gone before
+ * the read is sent. Nothing reached it, so the read starts over and finds no helper to borrow.
+ */
+export async function runAndroidHelperRead<T>(
+  read: Parameters<typeof runAndroidHelperOperation<T>>[0],
+): Promise<T> {
+  try {
+    return await runAndroidHelperOperation(read);
+  } catch (error) {
+    if (!isAndroidSnapshotHelperSessionUnreached(error)) throw error;
+    return await runAndroidHelperOperation(read);
   }
 }
 

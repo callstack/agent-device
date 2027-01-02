@@ -4,7 +4,7 @@ import type { SessionAction } from '@agent-device/contracts/session';
 // semantics, same as `env KEY=VALUE` directive parsing (#1478 P5 review,
 // "genuinely shared recording vocabulary" relocated to its owner) — the key
 // shape comes from the sibling script grammar module.
-import { REPLAY_VAR_KEY_RE } from './script.ts';
+import { assertWaitTimeoutOperands, REPLAY_VAR_KEY_RE } from './script.ts';
 import type { ReplayFormat } from './format.ts';
 
 export type ReplayVarScope = {
@@ -276,10 +276,19 @@ export function resolveReplayAction(
   scope: ReplayVarScope,
   loc: { file: string; line: number },
 ): SessionAction {
+  const positionals = action.positionals.map((token) => resolveReplayString(token, scope, loc));
+  const flags = resolveStringProps(action.flags, scope, loc) ?? {};
+  const { waitTimeoutFromFlag, ...resolvedAction } = action;
+  if (waitTimeoutFromFlag) {
+    assertWaitTimeoutOperands(positionals.slice(0, -1), loc.line);
+    if (!/^\d+$/.test(positionals.at(-1) ?? '')) {
+      throw new AppError('INVALID_ARGS', `wait on line ${loc.line} requires digits for --timeout.`);
+    }
+  }
   return {
-    ...action,
-    positionals: action.positionals.map((token) => resolveReplayString(token, scope, loc)),
-    flags: resolveStringProps(action.flags, scope, loc) ?? {},
+    ...resolvedAction,
+    positionals,
+    flags,
     runtime: resolveStringProps(action.runtime, scope, loc),
   };
 }

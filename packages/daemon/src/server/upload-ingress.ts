@@ -223,7 +223,9 @@ function endExchange(req: IncomingMessage, res: ServerResponse, error: AppError)
     res.setHeader('connection', 'close');
     sendRestJsonError(res, normalizeError(error));
   }
-  if (req.complete) return;
+  // `complete` only says that the last bytes arrived. A reader that stopped leaves them unread, and
+  // the close owner waits for them.
+  if (req.readableEnded) return;
   const closeConnection = () => lingerThenClose(req);
   if (res.writableFinished) closeConnection();
   else res.once('finish', closeConnection);
@@ -239,8 +241,19 @@ function lingerThenClose(req: IncomingMessage): void {
   grace.unref();
   socket.once('close', () => clearTimeout(grace));
   // Discard the rest of the expired body; the close owner half-closes until it ends.
-  req.resume();
+  discardBody(req);
   socket.destroySoon();
+}
+
+/**
+ * Keeps the request flowing when its own reader lets go of it later. An upload pipe that fails, or
+ * starts after the expiry, pauses the request. A JSON reader leaves it idle unless it has a `data`
+ * listener.
+ */
+function discardBody(req: IncomingMessage): void {
+  req.on('data', () => {});
+  req.on('pause', () => req.resume());
+  req.resume();
 }
 
 /**

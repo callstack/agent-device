@@ -203,10 +203,12 @@ export type SnapshotOptions = BaseSnapshotOptions & {
   captureBasis?: 'unchanged-since-observation';
   /**
    * A one-off read, such as an open's launch observation. It may use a capture host the session
-   * already keeps warm, but it never installs one or leaves running one that it started. It starts
-   * no re-capture after `settleBy` (epoch ms); only `signal` cancels work already started.
+   * already keeps warm, but it never installs one. It stops one that it started, unless the capture
+   * succeeded, even with only system UI in it, and `keepHost` says that the caller's session
+   * captures next and owns the host. It starts no re-capture after `settleBy` (epoch ms); only
+   * `signal` cancels work already started.
    */
-  transient?: Readonly<{ settleBy: number }>;
+  transient?: Readonly<{ settleBy: number; keepHost?: boolean }>;
   /**
    * The bridge read must prove that `pid`, the owner the caller already named, owns the screen for
    * the whole capture: the read targets that exact process, requires measured full-screen window

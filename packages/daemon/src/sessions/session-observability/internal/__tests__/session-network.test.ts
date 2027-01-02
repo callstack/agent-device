@@ -40,7 +40,15 @@ test('network requires an active session before requesting a runtime binding', a
   });
 });
 
-test('network validates the legacy limit after runtime-fact admission', async () => {
+test.each([
+  ['dump', ''],
+  ['dump', '0'],
+  ['dump', '1.5'],
+  ['log', '200.9'],
+  ['dump', '2oops'],
+  ['dump', '200.000000000000001'],
+  ['log', '0x10'],
+])('network %s rejects limit %s after runtime-fact admission', async (action, limit) => {
   const sessionStore = makeSessionStore();
   const session = makeSession('android-network', {
     platform: 'android',
@@ -61,7 +69,7 @@ test('network validates the legacy limit after runtime-fact admission', async ()
       token: 't',
       session: session.name,
       command: 'network',
-      positionals: ['dump', '0'],
+      positionals: [action, limit],
       flags: {},
     },
     sessionName: session.name,
