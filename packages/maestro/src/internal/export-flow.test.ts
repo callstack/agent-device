@@ -284,6 +284,33 @@ scroll down --until 'id="far-button"'
     ]);
   });
 
+  test('warns for each lost scroll distance and keeps the search limit with the stop condition', () => {
+    const result = exportReplayScriptToMaestro(`# Checkout
+scroll down
+scroll down 0.25
+scroll down --pixels 120 --until id=checkout --max-passes 3
+`);
+
+    expect(parseYamlDocs(result.yaml)).toEqual([['scroll', 'scroll', 'scroll']]);
+    expect(result.warnings).toEqual([
+      {
+        line: 3,
+        action: 'scroll down 0.25',
+        message: 'scroll amount 0.25 is not represented by Maestro scroll',
+      },
+      {
+        line: 4,
+        action: 'scroll down',
+        message: 'scroll --pixels 120 is not represented by Maestro scroll',
+      },
+      {
+        line: 4,
+        action: 'scroll down',
+        message: 'scroll --until id=checkout --max-passes 3 is not represented by Maestro scroll',
+      },
+    ]);
+  });
+
   test('warns when explicit long-press durations export to Maestro defaults', () => {
     const result = exportReplayScriptToMaestro(`open com.example.app
 longpress "label=\\"Last message\\"" 800

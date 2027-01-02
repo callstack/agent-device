@@ -427,19 +427,22 @@ function convertScreenshotAction(
 }
 
 function convertScrollAction(action: SessionAction): ConvertedAction {
-  const [direction] = action.positionals;
+  const [direction, amount] = action.positionals;
   if (direction && direction !== 'down') {
     return { kind: 'unsupported', message: `scroll ${direction} is not exported yet` };
   }
-  // #3197: `--until` is now part of a scroll action, so the export says when it
-  // cannot carry the stop condition rather than exporting a bare page scroll and
-  // letting the flow lose the step that made it land on the target.
-  const until = typeof action.flags.until === 'string' ? action.flags.until : undefined;
+  const { pixels, until, maxPasses } = action.flags;
+  const omitted: string[] = [];
+  if (amount !== undefined) omitted.push(`amount ${amount}`);
+  if (pixels !== undefined) omitted.push(`--pixels ${pixels}`);
+  if (until !== undefined) {
+    const limit = maxPasses === undefined ? '' : ` --max-passes ${maxPasses}`;
+    omitted.push(`--until ${until}${limit}`);
+  }
   return {
     kind: 'commands',
     commands: ['scroll'],
-    warnings:
-      until === undefined ? [] : [`scroll --until ${until} is not represented by Maestro scroll`],
+    warnings: omitted.map((option) => `scroll ${option} is not represented by Maestro scroll`),
   };
 }
 
