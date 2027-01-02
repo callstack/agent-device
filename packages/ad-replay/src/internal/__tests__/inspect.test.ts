@@ -43,3 +43,20 @@ test('inspectAdReplay rejects a legacy JSON replay payload', () => {
       error.message.includes('JSON replay payloads are no longer supported'),
   );
 });
+
+test('explicit wait timeout provenance does not invalidate a saved resume digest', () => {
+  const original = inspectAdReplay('wait ${SEL} 5000\n');
+  const manifest = inspectAdReplay('wait ${SEL} --timeout 5000\n');
+  assert.equal(manifest.actions[0]?.waitTimeoutFromFlag, true);
+  assert.deepEqual(manifest.actions[0]?.flags, {});
+  assert.equal(manifest.planDigest, original.planDigest);
+  assert.deepEqual(
+    manifest.resolveEntryIndex({
+      from: 1,
+      digest: original.planDigest,
+      pendingRecordAndHeal: undefined,
+      sessionActionsLength: 0,
+    }),
+    { ok: true, value: 0 },
+  );
+});

@@ -123,6 +123,15 @@ one snapshot. This avoids paying UiAutomation connect/teardown cost per call. Ea
 short-lived connection: the client connects, sends a single command line, reads the response, and the
 server closes that connection; the process stays alive for the next connection.
 
+A session ends itself after 5 minutes without a command, so a host that was killed, crashed or lost
+its connection does not leave the helper holding `UiAutomation`. `-e sessionIdleTimeoutMs <ms>`
+changes that window. It restarts after each connection whose host proved that it holds the secret,
+even if no command follows; a refused peer does not extend it. A connection that is already waiting
+when the window ends is still served. The window stands still while the device sleeps, so the helper
+can stay longer than that. After an idle end, the final instrumentation result has
+`sessionEndReason=idle`. The host treats that as a normal end and starts a new session when the next
+command needs one.
+
 The host owns the socket name and declares it in the launch; the helper binds it unchanged and
 refuses a name outside the `agentdevice-snapshot-helper-` namespace. The ready record repeats that
 name in `sessionSocket`, and the host refuses a record that names any other socket. The versioned

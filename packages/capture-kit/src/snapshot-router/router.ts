@@ -157,6 +157,8 @@ export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly
     device: DeviceInfo,
     execution: Readonly<{ requestId?: string }>,
   ): Promise<boolean>;
+  /** Whether the target's process started so recently that it may not be readable yet. */
+  isLaunching?(target: Target): boolean;
   /**
    * Whether `device` has a second source. Without one, a failure opens no circuit: a skipped read
    * would save nothing and hide the reason. Absent means every device has one.
@@ -329,7 +331,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
         rethrowCancelledFailure(outcome.failure, signal);
         const disposition = settleRunnerSessionRefusal(
           circuit,
-          bridgeFailureDisposition(outcome.failure),
+          bridgeFailureDisposition(outcome.failure, channel.isLaunching?.(target) ?? false),
         );
         if ('surfaceHost' in disposition) {
           return await fallbackForSurfaceHost(device, input, fallback, target, disposition);
@@ -794,6 +796,8 @@ function fallbackWarning(
 function captureScopedFallbackWarning(code: string, consequence: CaptureScopedConsequence): string {
   const thisCapture = `Simulator AX snapshot unavailable (${code}); used XCTest for this capture`;
   switch (consequence) {
+    case 'application-launching':
+      return `${thisCapture} while the app was still launching.`;
     case 'bridge-preparation':
       return `${thisCapture} while the bridge is still being prepared.`;
     case 'bridge-read-busy':

@@ -42,7 +42,7 @@ extension RunnerTests {
     let treeSliceBudget = treeCaptureSliceBudgetOverride ?? treeCaptureSliceBudget
     let slice = min(treeSliceBudget, max(0.5, captureDeadline.timeIntervalSinceNow))
     let rootReadStartedAt = Date()
-    guard let rootSnapshot = try captureSnapshotRootBounded(app, sliceSeconds: slice) else {
+    guard let rootSnapshot = try captureSnapshotRootBounded(app, litDisplayID: litPanelSurface?.displayID, sliceSeconds: slice) else {
       return nil
     }
     let rootReadDuration = Date().timeIntervalSince(rootReadStartedAt)
@@ -88,17 +88,18 @@ extension RunnerTests {
   /// (#1105/#1122).
   private func captureSnapshotRootBounded(
     _ element: XCUIElement,
+    litDisplayID: UInt?,
     sliceSeconds: TimeInterval
   ) throws -> XCUIElementSnapshot? {
     if Thread.isMainThread {
-      return try captureSnapshotRoot(element)
+      return try captureSnapshotRoot(element, litDisplayID: litDisplayID)
     }
     return try runMainThreadWork(
       "tree_capture",
       timeout: sliceSeconds,
       timeoutError: treeCaptureTimeoutError(sliceSeconds: sliceSeconds)
     ) {
-      try self.captureSnapshotRoot(element)
+      try self.captureSnapshotRoot(element, litDisplayID: litDisplayID)
     }
   }
 
@@ -122,23 +123,69 @@ extension RunnerTests {
     }
   }
 
-  private func captureSnapshotRoot(_ element: XCUIElement) throws -> XCUIElementSnapshot? {
+  // On a scaled panel, snapshot() can stop at empty wrappers.
+  // A full-panel keyboard can mask that scaling. The application
+  // query materializes the live window subtrees with display IDs and screen frames.
+  static func litPanelQuery(_ element: XCUIElement, litDisplayID: UInt?) -> XCUIElementQuery? {
+    guard litDisplayID != nil,
+          element.responds(to: NSSelectorFromString("query")) else { return nil }
+    return element.value(forKey: "query") as? XCUIElementQuery
+  }
+
+  static func applicationRoot(from query: XCUIElementQuery) throws -> XCUIElementSnapshot {
+    var application: XCUIElementSnapshot?
+    let matches = query.matching(NSPredicate { object, _ in
+      guard let root = object as? XCUIElementSnapshot, root.elementType == .application else { return false }
+      application = root
+      return true
+    }).allElementsBoundByIndex
+    guard matches.count == 1, let application else {
+      throw SnapshotCaptureFailure(
+        code: RunnerWireErrorCode.observationUnavailable,
+        message: "Expected one application root for the lit display. XCTest returned \(matches.count).",
+        hint: "Check that the app is visible on the lit display and retry the snapshot."
+      )
+    }
+    return application
+  }
+
+  private func captureSnapshotRoot(_ element: XCUIElement, litDisplayID: UInt?) throws -> XCUIElementSnapshot? {
+    try readSnapshotRoot(litDisplayID: litDisplayID) {
+      if let query = Self.litPanelQuery(element, litDisplayID: litDisplayID) {
+        return try Self.applicationRoot(from: query)
+      }
+      return try element.snapshot()
+    }
+  }
+
+  func readSnapshotRoot(
+    litDisplayID: UInt?,
+    read: () throws -> XCUIElementSnapshot
+  ) throws -> XCUIElementSnapshot? {
     var rootSnapshot: XCUIElementSnapshot?
-    var swiftErrorMessage: String?
+    var swiftError: Error?
     let exceptionMessage = RunnerObjCExceptionCatcher.catchException({
       do {
-        rootSnapshot = try element.snapshot()
+        rootSnapshot = try read()
       } catch {
-        swiftErrorMessage = describeSnapshotError(error)
+        swiftError = error
       }
     })
 
     if let rootSnapshot {
       return rootSnapshot
     }
-    let message = exceptionMessage ?? swiftErrorMessage ?? "snapshot returned no root"
+    if let failure = swiftError as? SnapshotCaptureFailure { throw failure }
+    let message = exceptionMessage ?? swiftError.map(describeSnapshotError) ?? "snapshot returned no root"
     if Self.isAxIllegalArgument(message) {
       throw axSnapshotFailure(message)
+    }
+    if litDisplayID != nil, exceptionMessage != nil {
+      throw SnapshotCaptureFailure(
+        code: RunnerWireErrorCode.observationUnavailable,
+        message: "XCTest raised an exception while reading the application root for the lit display.",
+        hint: "Check that the app is visible on the lit display and retry the snapshot."
+      )
     }
     return nil
   }

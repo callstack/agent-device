@@ -300,6 +300,23 @@ test('an Android app open returns only after the launched app observation settle
   expect(outcome.timing.postOpenSettleDurationMs).toEqual(expect.any(Number));
 });
 
+test.each([true, false])(
+  'the launch observation keeps its helper only when a capture follows: %s',
+  async (captureFollows) => {
+    const observed: SnapshotOptions[] = [];
+    const { lifecycle } = createLifecycle({
+      snapshot: async (options) => {
+        observed.push(options);
+        return { nodes: [] };
+      },
+    });
+
+    await lifecycle.openApplication(openInput({ captureFollows }));
+
+    expect(observed.map((options) => options.transient?.keepHost)).toEqual([captureFollows]);
+  },
+);
+
 test('a failed launch probe reports its typed failure and the open still succeeds', async () => {
   const { lifecycle } = createLifecycle({
     snapshot: async () => {

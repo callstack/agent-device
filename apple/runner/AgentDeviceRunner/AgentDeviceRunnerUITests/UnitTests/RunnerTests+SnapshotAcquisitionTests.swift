@@ -38,6 +38,36 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
 }
 
 extension RunnerTests {
+#if os(iOS) && targetEnvironment(simulator)
+  func testLitPanelRootReportsObjectiveCExceptions() {
+    XCTAssertThrowsError(try readSnapshotRoot(litDisplayID: 1) {
+      NSException(name: .undefinedKeyException, reason: "query", userInfo: nil).raise()
+      fatalError("Expected an Objective-C exception")
+    }) { error in
+      XCTAssertEqual((error as? SnapshotCaptureFailure)?.code, RunnerWireErrorCode.observationUnavailable)
+    }
+  }
+
+  @MainActor
+  func testLitPanelQueryPreservesTheApplicationTreeAndWindowDisplay() throws {
+    let field = try launchTextEntryWitness()
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    XCTAssertNil(Self.litPanelQuery(app, litDisplayID: nil))
+    let query = try XCTUnwrap(Self.litPanelQuery(app, litDisplayID: 1))
+    let root = try Self.applicationRoot(from: query)
+    XCTAssertEqual(root.elementType, .application)
+    let identifier = field.identifier
+    let window = try XCTUnwrap(root.children.first { window in
+      window.elementType == .window && Self.snapshotDescendants(of: window).contains { $0.identifier == identifier }
+    })
+    XCTAssertNotNil(Self.snapshotDisplayID(window))
+    XCTAssertThrowsError(try Self.applicationRoot(from: app.buttons)) { error in
+      let failure = error as? SnapshotCaptureFailure
+      XCTAssertEqual(failure?.code, RunnerWireErrorCode.observationUnavailable)
+    }
+  }
+#endif
+
   private static let containerFrame = CGRect(x: 20, y: 800, width: 360, height: 31)
 
   /// A snapshot frame is in window content space, so only a full-screen window at the origin may stand

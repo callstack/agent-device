@@ -31,7 +31,7 @@ function createObservation(
   return {
     snapshotOptions,
     observe: async (signal = new AbortController().signal) =>
-      await observeAndroidLaunch(interactor, 'com.example.app', signal),
+      await observeAndroidLaunch(interactor, 'com.example.app', { signal }),
   };
 }
 

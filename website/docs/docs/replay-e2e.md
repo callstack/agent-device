@@ -145,6 +145,8 @@ In `find`, `wait`, `get`, `is`, `type`, `fill`, `press`, `click`, `swipe`, `gest
 
 In a `.ad` script, `wait text "@e12-s3"` searches for the literal substring `@e12-s3`. A reference target such as `wait @e12-s3` replays as `wait @e12` because the generation belongs to the session that issued the ref.
 
+A `wait` step with `--timeout` needs a target. For `wait text` and `wait absent text`, include the search string. For example, `wait absent text "Loading" --timeout 5000` waits up to five seconds for “Loading” to disappear. For `wait stable`, supply the quiet period separately, as in `wait stable 300 --timeout 5000`.
+
 ## Run replay
 
 ```bash
