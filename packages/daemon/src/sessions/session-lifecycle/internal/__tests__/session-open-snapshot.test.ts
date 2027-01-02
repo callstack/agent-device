@@ -576,3 +576,160 @@ test.each([undefined, true])(
     expect(sessionStore.requireCurrent(ref).actions).toEqual([]);
   },
 );
+
+function bindAndroidStateAndLockScreen(options: {
+  appState?: () => Promise<{ applicationState?: string }>;
+  lockScreenStatus?: () => Promise<'locked' | 'unlocked'>;
+}) {
+  const appState = options.appState ? vi.fn(options.appState) : undefined;
+  const lockScreenStatus = options.lockScreenStatus ? vi.fn(options.lockScreenStatus) : undefined;
+  bindDevice.mockResolvedValue({
+    operations: {
+      ...(appState ? { appState } : {}),
+      ...(lockScreenStatus ? { lockScreenStatus } : {}),
+    },
+    facts: { pullDebugCrashes: { available: false }, appLogStart: { available: true } },
+  });
+  return { appState, lockScreenStatus };
+}
+
+test('an Android system-surface-only snapshot on a locked screen reports device_locked', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: chooserSnapshot });
+  const { appState, lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => ({ applicationState: 'runningForeground' }),
+    lockScreenStatus: async () => 'locked',
+  });
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+  expect(appState).toHaveBeenCalledOnce();
+  expect(lockScreenStatus).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      session: 'demo',
+      appBundleId: 'com.example.app',
+      warnings: [
+        'earlier',
+        'The session is open, but the device screen is locked. Run agent-device lock-screen unlock --session demo',
+      ],
+      initialSnapshotError: {
+        code: 'COMMAND_FAILED',
+        message:
+          'The device screen is locked, so the initial interactive snapshot does not show the app.',
+        hint: 'Run agent-device lock-screen unlock --session demo',
+        details: { reason: 'device_locked' },
+      },
+    },
+  });
+  expect(result.ok && result.data).not.toHaveProperty('snapshot');
+});
+
+test('a failed Android snapshot on a locked screen reports device_locked and keeps snapshotReason', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+  const { lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => ({ applicationState: 'runningForeground' }),
+    lockScreenStatus: async () => 'locked',
+  });
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+  expect(lockScreenStatus).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      warnings: [
+        'earlier',
+        'The session is open, but the device screen is locked. Run agent-device lock-screen unlock --session demo',
+      ],
+      initialSnapshotError: {
+        ...captureError,
+        hint: 'Run agent-device lock-screen unlock --session demo',
+        details: {
+          phase: 'capture',
+          reason: 'device_locked',
+          snapshotReason: 'runner_unavailable',
+        },
+      },
+    },
+  });
+});
+
+test('an Android system-surface-only snapshot on an unlocked screen keeps the snapshot', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: chooserSnapshot });
+  const { lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => ({ applicationState: 'runningForeground' }),
+    lockScreenStatus: async () => 'unlocked',
+  });
+  expect(await openedApp(undefined, undefined, 'demo', makeAndroidEmulator())).toEqual({
+    ok: true,
+    data: {
+      session: 'demo',
+      appBundleId: 'com.example.app',
+      warnings: ['earlier'],
+      snapshot: chooserSnapshot,
+    },
+  });
+  expect(lockScreenStatus).toHaveBeenCalledOnce();
+});
+
+test('an Android system-surface-only snapshot keeps the snapshot when lockScreenStatus throws', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: chooserSnapshot });
+  const { lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => ({ applicationState: 'runningForeground' }),
+    lockScreenStatus: async () => {
+      throw new Error('adb lost');
+    },
+  });
+  expect(await openedApp(undefined, undefined, 'demo', makeAndroidEmulator())).toEqual({
+    ok: true,
+    data: {
+      session: 'demo',
+      appBundleId: 'com.example.app',
+      warnings: ['earlier'],
+      snapshot: chooserSnapshot,
+    },
+  });
+  expect(lockScreenStatus).toHaveBeenCalledOnce();
+});
+
+test('a confirmed exit takes precedence over lockScreenStatus on a system-surface-only snapshot', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: true, data: chooserSnapshot });
+  const { lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => ({ applicationState: 'notRunning' }),
+    lockScreenStatus: async () => 'locked',
+  });
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+  expect(result).toMatchObject({
+    ok: true,
+    data: { initialSnapshotError: { details: { reason: 'app_exited_after_launch' } } },
+  });
+  expect(lockScreenStatus).not.toHaveBeenCalled();
+});
+
+test('an appState rejection still runs lockScreenStatus and reports device_locked', async () => {
+  dispatchSnapshotViaRuntime.mockResolvedValue({ ok: false, error: captureError });
+  const { appState, lockScreenStatus } = bindAndroidStateAndLockScreen({
+    appState: async () => {
+      throw new Error('appState unavailable');
+    },
+    lockScreenStatus: async () => 'locked',
+  });
+  const result = await openedApp(undefined, undefined, 'demo', makeAndroidEmulator());
+  expect(appState).toHaveBeenCalledOnce();
+  expect(lockScreenStatus).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      warnings: [
+        'earlier',
+        'The session is open, but the device screen is locked. Run agent-device lock-screen unlock --session demo',
+      ],
+      initialSnapshotError: {
+        ...captureError,
+        hint: 'Run agent-device lock-screen unlock --session demo',
+        details: {
+          phase: 'capture',
+          reason: 'device_locked',
+          snapshotReason: 'runner_unavailable',
+        },
+      },
+    },
+  });
+});

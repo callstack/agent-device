@@ -26,6 +26,8 @@ import { readResponseWarnings } from '@agent-device/kernel/success-text';
 const OPEN_SNAPSHOT_REASONS = {
   // The initial snapshot failed or did not show the app, and the platform confirmed that the app exited. The session remains open.
   exited: { reason: 'app_exited_after_launch' },
+  // The initial snapshot failed or showed only an Android system surface because the device screen is locked. The session remains open.
+  deviceLocked: { reason: 'device_locked' },
 } as const satisfies ReasonTable<'open'>;
 
 /**
@@ -93,11 +95,15 @@ export async function composeOpenWithInitialSnapshot(
   if (snapshotResponse.ok) {
     return openWithCapturedSnapshot(params, openResponse.data, snapshotResponse.data);
   }
-  const exit = await confirmedExit(params, openResponse.data);
-  return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, exit);
+  const cause = await inspectOpenSnapshotCause(params, openResponse.data, {
+    checkLockScreen: true,
+  });
+  return openWithInitialSnapshotFailure(openResponse.data, snapshotResponse.error, cause);
 }
 
-type ConfirmedExit = { hint: string | undefined; exitReason: string | undefined };
+type OpenSnapshotCause =
+  | { kind: 'exited'; hint: string | undefined; exitReason: string | undefined }
+  | { kind: 'device-locked'; hint: string };
 
 async function openWithCapturedSnapshot(
   params: OpenSnapshotParams,
@@ -105,15 +111,20 @@ async function openWithCapturedSnapshot(
   snapshot: Record<string, unknown> | undefined,
 ): Promise<DaemonResponse> {
   if (snapshot && lacksOpenedAndroidApp(snapshot, params.ref.session.appBundleId)) {
-    const exit = await confirmedExit(params, openData);
-    if (exit) {
+    const checkLockScreen = isAndroidSystemSurfaceOnly(snapshot);
+    const cause = await inspectOpenSnapshotCause(params, openData, { checkLockScreen });
+    if (cause) {
+      const message =
+        cause.kind === 'device-locked'
+          ? 'The device screen is locked, so the initial interactive snapshot does not show the app.'
+          : 'The app exited, so the initial interactive snapshot does not show it.';
       return openWithInitialSnapshotFailure(
         openData,
         {
           code: 'COMMAND_FAILED',
-          message: 'The app exited, so the initial interactive snapshot does not show it.',
+          message,
         },
-        exit,
+        cause,
       );
     }
   }
@@ -130,34 +141,59 @@ function lacksOpenedAndroidApp(
   return !nodes.some((node: { bundleId?: unknown }) => node.bundleId === appBundleId);
 }
 
-async function confirmedExit(
+function isAndroidSystemSurfaceOnly(snapshot: Record<string, unknown>): boolean {
+  return (
+    readSerializedSnapshotCaptureAnnotations(snapshot).androidSnapshot?.systemSurfaceOnly === true
+  );
+}
+
+async function inspectOpenSnapshotCause(
   { ref, req, bindDevice, launchedAtMs, launchedPid, endedBy }: OpenSnapshotParams,
   data: Record<string, unknown> | undefined,
-): Promise<ConfirmedExit | undefined> {
+  options: Readonly<{ checkLockScreen: boolean }>,
+): Promise<OpenSnapshotCause | undefined> {
   const session = ref.session;
-  if (!session.appBundleId || !data || session.appBundleId !== data.appBundleId) return;
-  if (hasUnresolvedAppTarget(ref, req, data)) return;
-  // Only an owner that reports the launch can confirm how it ended on Android.
-  if (session.device.platform === 'android' && launchedAtMs === undefined && !endedBy) return;
+  const canCheckExit = Boolean(
+    session.appBundleId &&
+    data &&
+    session.appBundleId === data.appBundleId &&
+    !hasUnresolvedAppTarget(ref, req, data) &&
+    // Only an owner that reports the launch can confirm how it ended on Android.
+    (session.device.platform !== 'android' || launchedAtMs !== undefined || endedBy),
+  );
+  const canCheckLockScreen = options.checkLockScreen && session.device.platform === 'android';
+  if (!canCheckExit && !canCheckLockScreen) return;
   try {
     const { operations, facts } = await bindDevice(session.device, openSnapshotFailureUse);
-    const { appBundleId } = session;
-    const requestDeadlineAtMs = getRequestDeadlineMs(req.meta?.requestId);
-    const input = { appBundleId, launchedAtMs, launchedPid, requestDeadlineAtMs };
-    const state = endedBy ? undefined : await operations.appState?.(input);
-    if (endedBy || state?.applicationState === 'notRunning') {
+    if (canCheckExit) {
+      const appBundleId = session.appBundleId!;
+      const requestDeadlineAtMs = getRequestDeadlineMs(req.meta?.requestId);
+      const input = { appBundleId, launchedAtMs, launchedPid, requestDeadlineAtMs };
+      const state = endedBy ? undefined : await operations.appState?.(input).catch(() => undefined);
+      if (endedBy || state?.applicationState === 'notRunning') {
+        return {
+          kind: 'exited',
+          exitReason: state?.exitReason,
+          hint: exitEvidenceHint(
+            ref.address,
+            appBundleId,
+            facts.pullDebugCrashes.available,
+            facts.appLogStart.available,
+          ),
+        };
+      }
+    }
+    if (
+      canCheckLockScreen &&
+      (await operations.lockScreenStatus?.({}).catch(() => undefined)) === 'locked'
+    ) {
       return {
-        exitReason: state?.exitReason,
-        hint: exitEvidenceHint(
-          ref.address,
-          appBundleId,
-          facts.pullDebugCrashes.available,
-          facts.appLogStart.available,
-        ),
+        kind: 'device-locked',
+        hint: `Run agent-device lock-screen unlock --session ${shellQuoteIfNeeded(ref.address)}`,
       };
     }
   } catch {
-    // State reads are best effort. A lost runner cannot establish that the app exited.
+    // State reads are best effort. A lost runner cannot establish why the snapshot failed.
     return;
   }
 }
@@ -194,34 +230,64 @@ function exitEvidenceHint(
 function openWithInitialSnapshotFailure(
   openData: Record<string, unknown> | undefined,
   error: NormalizedError,
-  exit: ConfirmedExit | undefined,
+  cause: OpenSnapshotCause | undefined,
 ): DaemonResponse {
-  const initialSnapshotError = exit
-    ? {
-        ...error,
-        hint: exit.hint,
-        details: {
-          ...error.details,
-          ...(error.details?.reason ? { snapshotReason: error.details.reason } : {}),
-          reason: OPEN_SNAPSHOT_REASONS.exited.reason,
-          ...(exit.exitReason ? { exitReason: exit.exitReason } : {}),
+  if (!cause) {
+    return {
+      ok: true,
+      data: {
+        ...openData,
+        warnings: [
+          ...readResponseWarnings(openData),
+          `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
+        ],
+        initialSnapshotError: error,
+      },
+    };
+  }
+  const snapshotReason = error.details?.reason ? { snapshotReason: error.details.reason } : {};
+  if (cause.kind === 'device-locked') {
+    return {
+      ok: true,
+      data: {
+        ...openData,
+        warnings: [
+          ...readResponseWarnings(openData),
+          `The session is open, but the device screen is locked. ${cause.hint}`,
+        ],
+        initialSnapshotError: {
+          ...error,
+          hint: cause.hint,
+          details: {
+            ...error.details,
+            ...snapshotReason,
+            reason: OPEN_SNAPSHOT_REASONS.deviceLocked.reason,
+          },
         },
-      }
-    : error;
-  const cause = exit?.exitReason ? `: ${exit.exitReason.replace(/\.$/, '')}` : '';
+      },
+    };
+  }
+  const exitDetail = cause.exitReason ? `: ${cause.exitReason.replace(/\.$/, '')}` : '';
   return {
     ok: true,
     data: {
       ...openData,
       warnings: [
         ...readResponseWarnings(openData),
-        exit
-          ? [`The session is open, but the app exited after launch${cause}.`, exit.hint]
-              .filter(Boolean)
-              .join(' ')
-          : `The session is open, but the initial interactive snapshot failed (${error.code}: ${error.message}). Run: agent-device snapshot -i`,
+        [`The session is open, but the app exited after launch${exitDetail}.`, cause.hint]
+          .filter(Boolean)
+          .join(' '),
       ],
-      initialSnapshotError,
+      initialSnapshotError: {
+        ...error,
+        hint: cause.hint,
+        details: {
+          ...error.details,
+          ...snapshotReason,
+          reason: OPEN_SNAPSHOT_REASONS.exited.reason,
+          ...(cause.exitReason ? { exitReason: cause.exitReason } : {}),
+        },
+      },
     },
   };
 }
