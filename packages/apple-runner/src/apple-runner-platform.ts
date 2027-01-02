@@ -32,6 +32,12 @@ export const SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES = [
   SHARED_FOREGROUND_GEOMETRY_HEADER_FILENAME,
 ] as const;
 
+/** Xcode imports these groups by bare name from outside the runner project. */
+export const RUNNER_SHARED_SOURCES = {
+  'snapshot-bridge': SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES,
+  'simulator-input': ['SimulatorHID.h'],
+} as const;
+
 export type RunnerApplePlatformName = 'iOS' | 'tvOS' | 'macOS' | 'visionOS' | 'watchOS';
 
 type RunnerPlatformDeviceKind = 'simulator' | 'device';

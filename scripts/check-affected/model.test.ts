@@ -212,6 +212,16 @@ test('the shared foreground geometry header selects the Apple runner builds', ()
   }
 });
 
+test('the shared simulator HID header selects the runner and packaging checks', () => {
+  for (const header of ['SimulatorHID.h', 'AnotherHeader.h']) {
+    const checks = ids([`apple/simulator-input/${header}`]);
+    assert.deepEqual(
+      checks.filter((name) => name.startsWith('swift-runner-') || name === 'packaged-runner-swift'),
+      ['swift-runner-ios', 'packaged-runner-swift'],
+    );
+  }
+});
+
 test('Android helper change selects the android-helpers build', () => {
   assert.deepEqual(ids(['android/snapshot-helper/src/Main.kt']), [
     'native-dupes',

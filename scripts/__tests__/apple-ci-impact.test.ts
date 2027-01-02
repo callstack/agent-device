@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { parse } from 'yaml';
+import { RUNNER_SHARED_SOURCES } from '@agent-device/apple-runner';
 import { mkdtempForTestSync } from '@agent-device/test-kit';
 import {
   selectAppleBridgeProof,
@@ -522,12 +523,7 @@ function cacheInputs(action: string, stepId = 'source-hash'): string[] {
 
 type WorkflowStep = { run?: string; with?: { gate?: string } };
 
-/**
- * Index of the first workflow step matching a predicate, counted across every job in file order,
- * or -1. Steps are located by the command they run or the gate they invoke rather than by their
- * title, and through the same YAML parser the assertions below already use, so a step renamed for
- * scope reasons — or a `run:` block reindented — is not mistaken for a sequencing regression.
- */
+// Match commands across jobs in file order so step renames do not affect sequencing checks.
 function workflowStepIndex(workflow: string, matches: (step: WorkflowStep) => boolean): number {
   const doc = parse(workflow) as {
     jobs?: Record<string, { steps?: WorkflowStep[] }>;
@@ -592,10 +588,7 @@ function appleRunnerBuildAction(): {
   return { text: action, steps: doc.runs.steps, inputs: doc.inputs ?? {} };
 }
 
-/**
- * The metadata writer resolves the build identity from these two values, so a job that omitted
- * them must be refused when it starts rather than at re-publish time, after a full build.
- */
+// Reject missing build identity before paying for the build.
 test('the Apple runner build action requires the identity its metadata writer reads', () => {
   const { inputs } = appleRunnerBuildAction();
   expect(inputs['xcuitest-platform']).toEqual({
@@ -620,11 +613,21 @@ test('Apple runner build cache uses only declared source and schema hashes', () 
     'scripts/build-xcuitest-apple.sh',
   ]);
   expect(steps[restoreIndex]?.with?.key).toContain('steps.cache-schema.outputs.value');
-  // Restoring under a prefix would hand a job products whose content manifest belongs to
-  // another identity, so the cache is exact-match only and the source hash must be in the key.
+  // A prefix restore could return products with another build's manifest.
   expect(steps[restoreIndex]?.with?.key).toContain('steps.source-hash.outputs.value');
   expect(steps[restoreIndex]?.with?.['restore-keys']).toBeUndefined();
-  expect(cacheInputs(text)).not.toContain('scripts/patch-xcuitest-runner-icon.ts');
+  expect(text).toContain(
+    "inputs.xcuitest-platform == 'ios' && hashFiles('apple/simulator-input/*.h') || ''",
+  );
+  const inputs = cacheInputs(text);
+  for (const [directory, files] of Object.entries(RUNNER_SHARED_SOURCES)) {
+    for (const file of files) {
+      const source = `apple/${directory}/${file}`;
+      const covered = inputs.some((pattern) => path.posix.matchesGlob(source, pattern));
+      expect(covered, source).toBe(true);
+    }
+  }
+  expect(inputs).not.toContain('scripts/patch-xcuitest-runner-icon.ts');
 });
 
 test('restored native products are rebuilt before caching and icon patching', () => {
@@ -669,9 +672,7 @@ test('the PR workflow applies the impact decision to the XCTest step', () => {
 });
 
 test('macOS clean-install proof follows live UI replay', () => {
-  // Ordered by what each step runs, not by its title: the clean-install proof must not fire
-  // before the replay that can raise local-network permission UI, and a step renamed for scope
-  // reasons is not a sequencing regression.
+  // The replay can raise local-network permission UI. Run the clean-install proof after it.
   const workflow = fs.readFileSync(
     path.join(repoRoot, '.github/actions/smoke-macos/action.yml'),
     'utf8',
@@ -679,7 +680,9 @@ test('macOS clean-install proof follows live UI replay', () => {
   const replay = workflowStepIndex(workflow, (step) => step.with?.gate === 'replay-macos');
   const proof = workflowStepIndex(
     workflow,
-    (step) => step.run?.includes('--verify-snapshot-bridge-preparation') ?? false,
+    (step) =>
+      !!step.run?.includes('--verify-snapshot-bridge-preparation') &&
+      step.run.includes('simulator-native-only-supervisor.test.ts'),
   );
   expect(replay).toBeGreaterThan(-1);
   expect(proof).toBeGreaterThan(replay);

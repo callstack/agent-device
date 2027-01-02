@@ -202,6 +202,7 @@
     "!apple/snapshot-bridge/README.md",
     "apple/fold-helper",
     "apple/simulator-framebuffer",
+    "apple/simulator-input/SimulatorHID.h",
     "android/snapshot-helper/dist",
     "!android/snapshot-helper/dist/*.idsig",
     "!android/snapshot-helper/README.md",

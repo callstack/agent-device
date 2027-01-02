@@ -481,13 +481,17 @@ const daemonWireCompatOwnership: OwnershipRule = ({ file }) => {
 
 // The runner compiles the snapshot bridge reader from apple/snapshot-bridge. The directory prefix
 // selects the build for a reader file added there without a second file list in this module; the
-// runner cache key itself hashes only SHARED_SNAPSHOT_BRIDGE_READER_FILENAMES.
+// local runner fingerprint hashes only the shared files in RUNNER_SHARED_SOURCES.
 const ownsAppleRunnerBuildSource = (file: string): boolean =>
   file.startsWith('apple/runner/') ||
   file.startsWith('apple/snapshot-presentation/') ||
   file.startsWith('apple/snapshot-bridge/') ||
   (file.startsWith('packages/apple-runner/src/') && !file.includes('/__tests__/')) ||
   file.endsWith('.swift');
+
+// RunnerSimulatorContact imports these headers only under TARGET_OS_IOS && TARGET_OS_SIMULATOR.
+const isSimulatorInputHeader = (file: string): boolean =>
+  file.startsWith('apple/simulator-input/') && file.endsWith('.h');
 
 const nativeDupesOwnership: OwnershipRule = ({ file }) =>
   nativeDupesConfig.path.some((root) => file.startsWith(`${root}/`))
@@ -525,7 +529,7 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     check: 'swift-runner-ios',
     rule: 'own:swift',
     detail: 'Swift runner sources require the iOS XCUITest build',
-    owns: ownsAppleRunnerBuildSource,
+    owns: (file) => isSimulatorInputHeader(file) || ownsAppleRunnerBuildSource(file),
   },
   {
     check: 'swift-runner-macos',
@@ -579,7 +583,8 @@ const BUILD_OWNERSHIP: ReadonlyArray<{
     detail: 'packaged runner sources must drop eligible comments and keep checkout line numbers',
     owns: (file) =>
       file.startsWith('apple/runner/') ||
-      file === 'apple/snapshot-bridge/ForegroundApplicationGeometry.h' ||
+      file.startsWith('apple/snapshot-bridge/') ||
+      isSimulatorInputHeader(file) ||
       file === 'scripts/package-apple-runner-source.mjs' ||
       file === 'scripts/strip-swift-comments.mjs',
   },

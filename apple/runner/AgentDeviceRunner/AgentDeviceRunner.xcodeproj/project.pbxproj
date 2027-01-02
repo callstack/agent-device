@@ -450,13 +450,15 @@
 					CODE_SIGN_STYLE = Automatic;
 					CURRENT_PROJECT_VERSION = 1;
 					DEVELOPMENT_TEAM = 2S799L9W4M;
-					// The shared full-screen rule lives in apple/snapshot-bridge beside the runner
-					// project. The first path resolves it in a checkout; the second resolves it in
+					// The shared bridge and HID sources live beside the runner
+					// project. Each pair resolves a directory in a checkout and in
 					// an installed npm package, where the project sits under dist/ and the header
 					// ships at the package root. The unused entry is inert.
 					HEADER_SEARCH_PATHS = (
 						"$(SRCROOT)/../../snapshot-bridge",
 						"$(SRCROOT)/../../../../apple/snapshot-bridge",
+						"$(SRCROOT)/../../simulator-input",
+						"$(SRCROOT)/../../../../apple/simulator-input",
 					);
 					GENERATE_INFOPLIST_FILE = YES;
 					IPHONEOS_DEPLOYMENT_TARGET = 15.6;
@@ -489,6 +491,8 @@
 					HEADER_SEARCH_PATHS = (
 						"$(SRCROOT)/../../snapshot-bridge",
 						"$(SRCROOT)/../../../../apple/snapshot-bridge",
+						"$(SRCROOT)/../../simulator-input",
+						"$(SRCROOT)/../../../../apple/simulator-input",
 					);
 					GENERATE_INFOPLIST_FILE = YES;
 					IPHONEOS_DEPLOYMENT_TARGET = 15.6;
