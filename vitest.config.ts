@@ -86,6 +86,7 @@ export const TEST_ISOLATION = { unstubEnvs: true } as const;
 export const SETUP_FILES = [
   'src/__tests__/hermetic-env-setup.ts',
   'src/__tests__/hermetic-signal-setup.ts',
+  'packages/platform-apple/src/__tests__/hermetic-xcode-setup.ts',
   'src/__tests__/process-memo-setup.ts',
   'src/__tests__/replay-plugin-setup.ts',
 ];
