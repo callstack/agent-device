@@ -24,18 +24,19 @@ export type AndroidLaunchObservation =
  * captures the launched app transiently and lets the capture's content verdict and re-captures
  * decide readiness. Only a content verdict or a system surface over the app reads as
  * `unobservable`; any other capture failure is `probe-failed` with its typed reason. Only the
- * caller's signal cancels the capture.
+ * caller's signal cancels the capture. `keepHost` leaves a helper this started for the open's own
+ * snapshot; without it an open that captures nothing leaves nothing holding UiAutomation.
  */
 export async function observeAndroidLaunch(
   interactor: Pick<Interactor, 'snapshot'>,
   appBundleId: string,
-  signal: AbortSignal,
+  { signal, keepHost }: Readonly<{ signal: AbortSignal; keepHost?: boolean }>,
 ): Promise<AndroidLaunchObservation> {
   try {
     const capture = await interactor.snapshot({
       appBundleId,
       signal,
-      transient: { settleBy: Date.now() + ANDROID_LAUNCH_SETTLE_WINDOW_MS },
+      transient: { settleBy: Date.now() + ANDROID_LAUNCH_SETTLE_WINDOW_MS, keepHost },
     });
     const systemSurfaceOnly =
       'androidSnapshot' in capture && capture.androidSnapshot?.systemSurfaceOnly === true;

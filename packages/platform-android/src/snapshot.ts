@@ -146,7 +146,7 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   signal?: AbortSignal;
   helperArtifact?: AndroidSnapshotHelperArtifact;
   helperSessionScope?: AndroidHelperSessionScope;
-  /** The interactor contract's one-off read: no install, no kept session, no re-capture after `settleBy`. */
+  /** The interactor contract's one-off read: no install, no re-capture after `settleBy`, no kept session without `keepHost`. */
   transient?: InteractorSnapshotOptions['transient'];
   helperAdb?: AndroidAdbExecutor | AndroidAdbProvider;
   includeHiddenContentHints?: boolean;
@@ -343,7 +343,7 @@ export async function captureAndroidUiHierarchy(
         helperSessionScope: options.helperSessionScope,
       });
     operation.releaseOnExit = releaseHelperSession;
-    return await captureAndroidHelperContentWithinWindow({
+    const capture = await captureAndroidHelperContentWithinWindow({
       device,
       options,
       adb: adbProvider.exec,
@@ -352,6 +352,10 @@ export async function captureAndroidUiHierarchy(
       helperDeviceKey,
       ownsHelperSession,
     });
+    // A helper that answered is kept, even if it saw only system UI; after a failure the next is new.
+    if (options.transient?.keepHost && options.helperSessionScope === 'daemon-session')
+      operation.releaseOnExit = false;
+    return capture;
   });
 }
 
