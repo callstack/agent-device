@@ -300,11 +300,14 @@ test('publishes the post-exec simulator identity after readiness', async () => {
   await expect(process.terminate()).resolves.toBeUndefined();
 });
 
-test('stops a locally launched simulator recorder after xcrun execs the simctl binary', async () => {
+test.each([
+  'simctl',
+  '/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl',
+])('stops a simulator recorder launched as xcrun %s after the exec', async (simctl) => {
   const root = mkdtempForTestSync('agent-device-recording-xcrun-exec-');
   const outputPath = path.join(root, 'capture.mp4');
   fs.writeFileSync(outputPath, 'recording');
-  const running = background(48, `xcrun simctl io ${simulator.id} recordVideo ${outputPath}`);
+  const running = background(48, `xcrun ${simctl} io ${simulator.id} recordVideo ${outputPath}`);
   const process = await withTransport(
     running.process,
     async () => await startAppleSimulatorRecording(simulator, outputPath),

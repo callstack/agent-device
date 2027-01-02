@@ -171,7 +171,7 @@ function legacyMarkerDeviceIdentity(command: string): DeviceIdentity | undefined
       target: 'mobile',
     });
   }
-  const simulator = /(?:^|\s)xcrun\s+(?:--set\s+\S+\s+)?simctl\s+spawn\s+([^\s]+)/.exec(
+  const simulator = /(?:^|\s)(?:\S*\/)?simctl\s+(?:--set\s+.+?\s+)?spawn\s+([^\s]+)/.exec(
     command,
   )?.[1];
   if (simulator) {
@@ -217,11 +217,20 @@ async function startAppLogProcess(
   return { marker, wait, terminate, [Symbol.asyncDispose]: terminate };
 }
 
-function launchLocalAppLogCommand(
+async function launchLocalAppLogCommand(
   command: AppLogProcessCommand,
   env: EnvMap,
   signal?: AbortSignal,
-): ManagedAppLogCommand {
+): Promise<ManagedAppLogCommand> {
+  if (command.kind === 'apple-simctl') {
+    const { startLocalSimctl } = await import('@agent-device/platform-apple/tool-provider');
+    return await startLocalSimctl(command.command, {
+      allowFailure: true,
+      env,
+      captureOutput: false,
+      signal,
+    });
+  }
   const request = localHostCommand(command);
   return runCmdBackground(request.executable, [...request.args], {
     allowFailure: request.allowFailure,
@@ -232,7 +241,9 @@ function launchLocalAppLogCommand(
   });
 }
 
-function localHostCommand(command: AppLogProcessCommand): HostCommandRequest {
+function localHostCommand(
+  command: Exclude<AppLogProcessCommand, { kind: 'apple-simctl' }>,
+): HostCommandRequest {
   if (command.kind === 'host') return command.request;
   return {
     executable: 'adb',
