@@ -57,10 +57,12 @@ import {
   rejectAndroidHelperContent,
   resolveAndroidSnapshotHelperCaptureOwnership,
   runAndroidHelperOneShot,
-  runAndroidHelperOperation,
   type AndroidSnapshotHelperSessionAcquisition,
 } from './snapshot-helper-session-lifecycle.ts';
-import { captureFromAndroidSnapshotHelperSession } from './snapshot-helper-session.ts';
+import {
+  captureFromAndroidSnapshotHelperSession,
+  runAndroidHelperRead,
+} from './snapshot-helper-session.ts';
 import { isAndroidSnapshotHelperSessionGenerationChanged } from './snapshot-helper-session-protocol.ts';
 import {
   createAndroidHelperInstallStep,
@@ -144,7 +146,7 @@ export type AndroidSnapshotOptions = SnapshotOptions & {
   signal?: AbortSignal;
   helperArtifact?: AndroidSnapshotHelperArtifact;
   helperSessionScope?: AndroidHelperSessionScope;
-  /** The interactor contract's one-off read: no install, no kept session, no re-capture after `settleBy`. */
+  /** The interactor contract's one-off read: no install, no re-capture after `settleBy`, no kept session without `keepHost`. */
   transient?: InteractorSnapshotOptions['transient'];
   helperAdb?: AndroidAdbExecutor | AndroidAdbProvider;
   includeHiddenContentHints?: boolean;
@@ -319,7 +321,7 @@ export async function captureAndroidUiHierarchy(
   const adbProvider = resolveAndroidAdbProvider(device, options.helperAdb);
   const helperDeviceKey = getAndroidSnapshotHelperSessionDeviceKey(device, adbProvider);
   // Admitted before the artifact resolves, so a reset after this keeps its start unpublished.
-  return await runAndroidHelperOperation(async (operation) => {
+  return await runAndroidHelperRead(async (operation) => {
     const helper = await withDiagnosticTimer(
       'android_snapshot_helper_artifact_resolution',
       async () =>
@@ -341,7 +343,7 @@ export async function captureAndroidUiHierarchy(
         helperSessionScope: options.helperSessionScope,
       });
     operation.releaseOnExit = releaseHelperSession;
-    return await captureAndroidHelperContentWithinWindow({
+    const capture = await captureAndroidHelperContentWithinWindow({
       device,
       options,
       adb: adbProvider.exec,
@@ -350,6 +352,10 @@ export async function captureAndroidUiHierarchy(
       helperDeviceKey,
       ownsHelperSession,
     });
+    // A helper that answered is kept, even if it saw only system UI; after a failure the next is new.
+    if (options.transient?.keepHost && options.helperSessionScope === 'daemon-session')
+      operation.releaseOnExit = false;
+    return capture;
   });
 }
 

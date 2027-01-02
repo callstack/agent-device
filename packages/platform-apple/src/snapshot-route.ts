@@ -16,6 +16,7 @@ import {
 import {
   createSimulatorSnapshotTargetResolver,
   isSimulatorTargetDiscoveryPending,
+  isSimulatorTargetLaunching,
   type SimulatorSnapshotTarget,
   type SimulatorSnapshotTargetResolver,
 } from './snapshot-target.ts';
@@ -101,6 +102,7 @@ export function createAppleSnapshotRoute(
         isSimulatorTargetDiscoveryPending(error) &&
         !(await host.appleApplications.hasLiveRunnerSession(device, execution)),
       hasFallbackSource: (device) => !isNativeOnlyIosSimulator(device),
+      isLaunching: (target) => isSimulatorTargetLaunching(target, host.clock.now()),
       observeOnlySupported: true,
       circuit: { scope: 'route' },
     },

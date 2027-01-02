@@ -27,6 +27,8 @@ export type SessionAction = {
     saveScript?: boolean | string;
     noRecord?: boolean;
   };
+  /** The last wait positional came from --timeout and must stay a budget after interpolation. */
+  waitTimeoutFromFlag?: true;
   result?: Record<string, unknown>;
   /** Retain authored plan observations or explicitly recorded repair observations. */
   publicationIntent?: 'authored' | 'explicit-record';

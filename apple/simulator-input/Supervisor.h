@@ -129,9 +129,9 @@ static inline Supervised supervise(const Supervision *plan) {
       break;
     }
     struct pollfd inputs[2] = {{.fd = plan->link, .events = POLLIN},
-                               {.fd = result.stopped ? -1 : plan->host, .events = POLLIN}};
-    if (poll(inputs, 2, (int)ceil(fmin(left, 50))) <= 0) continue;
-    if (inputs[1].revents) {
+                               {.fd = plan->host, .events = POLLIN}};
+    if (poll(inputs, result.stopped ? 1 : 2, (int)ceil(fmin(left, 50))) <= 0) continue;
+    if (!result.stopped && inputs[1].revents) {
       char ignored[256];
       const ssize_t count = read(plan->host, ignored, sizeof ignored);
       hostEnded = count == 0 || (count < 0 && errno != EINTR && errno != EAGAIN);

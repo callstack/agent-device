@@ -20,7 +20,10 @@ export type PlatformResourceCleanup = Readonly<{
     }>,
   ): Promise<void>;
   cleanupSessionlessExecutionHost(device: DeviceInfo): Promise<void>;
-  /** Stops an execution host that a `close` on this device may have kept, after a failed open. */
+  /**
+   * After a failed open, stops an execution host that an earlier `close` on this device or the open
+   * itself may have kept.
+   */
   stopKeptExecutionHost(device: DeviceInfo): Promise<void>;
   retainExecutionHostAfterClose(params: {
     device: DeviceInfo;

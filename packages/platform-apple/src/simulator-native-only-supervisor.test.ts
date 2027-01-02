@@ -55,6 +55,7 @@ describe.skipIf(process.platform !== 'darwin')('simulator contact supervisor', (
     ['hangs-before-touch', { armed: 0, timedOut: 1, cancels: 0, fenced: 1 }, undefined],
     ['stops', { stopped: 1, ended: 1, cancels: 0, fenced: 1 }, 'cancelled'],
     ['stops-by-signal', { stopped: 1, ended: 1, cancels: 0, fenced: 1 }, 'cancelled'],
+    ['stops-with-data', { stopped: 1, ended: 1, cancels: 0, fenced: 1 }, 'cancelled'],
     ['reports-then-lingers', { ended: 1, cancels: 0, fenced: 1 }, 'complete'],
   ] as const)('a sender that %s', async (sender, expected, delivery) => {
     const result = await supervise(sender);
