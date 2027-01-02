@@ -41,6 +41,7 @@ test('network requires an active session before requesting a runtime binding', a
 });
 
 test.each([
+  ['dump', ''],
   ['dump', '0'],
   ['dump', '1.5'],
   ['log', '200.9'],
