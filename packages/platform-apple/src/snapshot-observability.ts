@@ -48,20 +48,8 @@ export type LaunchObservationPort = Readonly<{
     device: DeviceInfo,
     appBundleId: string,
     signal: AbortSignal,
-    options?: LaunchObservationOptions,
   ): Promise<LaunchObservation>;
 }>;
-
-export type LaunchObservationOptions = Readonly<{
-  /**
-   * Whether iOS still has to ask before it opens the launch URL. The sheet can take the foreground
-   * more than a second after the hand-off, so until then an app in front proves nothing: it must
-   * stay in front for `CONFIRMATION_PRESENTATION_WINDOW_MS`.
-   */
-  confirmationExpected?: () => Promise<boolean>;
-}>;
-
-export const CONFIRMATION_PRESENTATION_WINDOW_MS = 3_000;
 
 /**
  * A bridge that has just started reports no primary app until accessibility automation registers,
@@ -129,10 +117,9 @@ export function createLaunchObservationProbe(
 ): LaunchObservationPort {
   const hint = deriveIosCaptureHint(createIosSnapshotRequest({ depth: 1, interactiveOnly: true }));
   return Object.freeze({
-    awaitObservable: async (device, appBundleId, signal, options) => {
+    awaitObservable: async (device, appBundleId, signal) => {
       if (!hasSimulatorBridge(device)) return { observation: 'not-eligible' };
       const deadlineFor = launchDeadline(isNativeOnlyIosSimulator(device));
-      let holdUntil: number | undefined;
       for (;;) {
         const resolved = await resolveLaunchedTarget(
           deps.resolveTarget,
@@ -158,15 +145,7 @@ export function createLaunchObservationProbe(
           return probeFailed({ source: 'circuit' });
         }
         const outcome = await deps.source.acquire({ target, hint, signal });
-        if (outcome.stage !== 'failed') {
-          holdUntil ??= (await options?.confirmationExpected?.())
-            ? deps.clock.now() + CONFIRMATION_PRESENTATION_WINDOW_MS
-            : 0;
-          const heldMs = holdUntil - deps.clock.now();
-          if (heldMs <= 0) return { observation: 'observable' };
-          await deps.clock.sleep(Math.min(OBSERVATION_POLL_MS, heldMs), signal);
-          continue;
-        }
+        if (outcome.stage !== 'failed') return { observation: 'observable' };
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;
         const now = deps.clock.now();

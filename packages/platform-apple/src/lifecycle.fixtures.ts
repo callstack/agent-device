@@ -4,9 +4,10 @@ import type { Interactor } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { simulatorApproving } from './launch-confirmation.fixtures.ts';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
-import type { LaunchObservation, LaunchObservationPort } from './snapshot-observability.ts';
+import type { LaunchObservation } from './snapshot-observability.ts';
 
 /**
  * The app `resolveIosSimulatorDeepLinkBundleId` answers as the launch URL's scheme owner. Each test
@@ -153,8 +154,6 @@ export function launchUrlSimulator(
     resolveInteractor?: () => Promise<void>;
     owner?: () => Promise<string | undefined>;
     device?: DeviceInfo;
-    /** Observes through this port instead of the scripted `observations`. */
-    observation?: LaunchObservationPort;
   }> = {},
 ) {
   if (legs.owner) urlOwner.resolve = legs.owner;
@@ -191,9 +190,9 @@ export function launchUrlSimulator(
         },
       },
     },
-    device: legs.device ?? simulator,
+    device: legs.device ?? simulatorApproving(simulator, { example: 'com.example.app' }),
     signal: new AbortController().signal,
-    observation: legs.observation ?? {
+    observation: {
       awaitObservable: async () => {
         const observed = (pending.length > 1 ? pending.shift() : pending[0]) ?? {
           observation: 'observable',

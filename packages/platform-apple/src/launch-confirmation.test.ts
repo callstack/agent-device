@@ -127,10 +127,14 @@ test.each([
   ['a scheme with no approval', 'example://x', 'com.example.app', true],
   ['an approved scheme', 'approved://x', 'com.example.app', false],
   ['another casing of an approved scheme', 'Approved://x', 'com.example.app', true],
+  ['a scheme approved for another app', 'shared://x', 'com.example.app', true],
   ['a scheme an approved one starts with', 'approve://x', 'com.example.app', true],
   ["one of Apple's own apps", 'App-prefs:General', 'com.apple.Preferences', false],
 ])('iOS owes a confirmation for %s: %s in %s is %s', async (_name, url, appBundleId, expected) => {
-  const device = simulatorApproving(simulator, ['approved']);
+  const device = simulatorApproving(simulator, {
+    approved: 'com.example.app',
+    shared: 'com.example.uninstalled',
+  });
   await expect(
     expectsLaunchConfirmation(device, { url, appBundleId }, new AbortController().signal),
   ).resolves.toBe(expected);
@@ -142,17 +146,30 @@ test('an approval the simulator has not written to its record yet is not asked f
   });
   await expect(
     expectsLaunchConfirmation(
-      simulatorApproving(simulator, []),
+      simulatorApproving(simulator, {}),
       { url: 'example://x', appBundleId: 'com.example.app' },
       new AbortController().signal,
     ),
   ).resolves.toBe(false);
 });
 
+test('an approval the simulator gave another app does not cover the session app', async () => {
+  vi.mocked(readGuestSimulatorPreferences).mockResolvedValueOnce({
+    'com.apple.CoreSimulator.CoreSimulatorBridge-->example': 'com.example.uninstalled',
+  });
+  await expect(
+    expectsLaunchConfirmation(
+      simulatorApproving(simulator, {}),
+      { url: 'example://x', appBundleId: 'com.example.app' },
+      new AbortController().signal,
+    ),
+  ).resolves.toBe(true);
+});
+
 test('an approval on record is read without a guest call', async () => {
   vi.mocked(readGuestSimulatorPreferences).mockClear();
   await expectsLaunchConfirmation(
-    simulatorApproving(simulator, ['example']),
+    simulatorApproving(simulator, { example: 'com.example.app' }),
     { url: 'example://x', appBundleId: 'com.example.app' },
     new AbortController().signal,
   );
@@ -160,7 +177,7 @@ test('an approval on record is read without a guest call', async () => {
 });
 
 test('a simulator that recorded no approval yet still owes one', async () => {
-  const device = { ...simulatorApproving(simulator, []), id: 'never-asked' };
+  const device = { ...simulatorApproving(simulator, {}), id: 'never-asked' };
   await expect(
     expectsLaunchConfirmation(
       device,

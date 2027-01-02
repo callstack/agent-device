@@ -19,15 +19,18 @@ export function alertNotFound(): AppError {
   });
 }
 
-/** `device` in its own simulator set, whose LaunchServices record approves `schemes`. */
-export function simulatorApproving(device: DeviceInfo, schemes: readonly string[]): DeviceInfo {
+/** `device` in its own simulator set, whose LaunchServices record maps each scheme to its approved app. */
+export function simulatorApproving(
+  device: DeviceInfo,
+  approvals: Readonly<Record<string, string>>,
+): DeviceInfo {
   const simulatorSetPath = mkdtempForTestSync('agent-device-scheme-approval-');
   const preferences = path.join(simulatorSetPath, device.id, 'data/Library/Preferences');
   fs.mkdirSync(preferences, { recursive: true });
-  const body = schemes
+  const body = Object.entries(approvals)
     .map(
-      (scheme) =>
-        `<key>com.apple.CoreSimulator.CoreSimulatorBridge--&gt;${scheme}</key><string>com.example.app</string>`,
+      ([scheme, appBundleId]) =>
+        `<key>com.apple.CoreSimulator.CoreSimulatorBridge--&gt;${scheme}</key><string>${appBundleId}</string>`,
     )
     .join('');
   fs.writeFileSync(

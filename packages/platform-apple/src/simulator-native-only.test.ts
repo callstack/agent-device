@@ -19,6 +19,7 @@ import {
   simulatorHost,
   tvOsSimulator,
 } from './lifecycle.fixtures.ts';
+import { simulatorApproving } from './launch-confirmation.fixtures.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import { bindAppleSnapshotRuntime } from './runtime-snapshot.ts';
 import { createApplePlatformRuntime } from './runtime.ts';
@@ -38,6 +39,11 @@ import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import { createSimulatorSnapshotTargetResolver } from './snapshot-target.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import { createLocalAppleToolProvider, withAppleToolProvider } from './core/tool-provider.ts';
+
+vi.mock('./core/simulator-preferences.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core/simulator-preferences.ts')>()),
+  readGuestSimulatorPreferences: vi.fn(async () => null),
+}));
 
 bindTestCommandHost();
 
@@ -179,6 +185,22 @@ test('a launch URL that may be held reports the unread prompt without asking the
   });
   // `release` only stops a speculative runner; no alert leg and no second launch follows the open.
   expect(events).toEqual(['release', `open ${LAUNCH_URL}`, 'observe unobservable']);
+});
+
+test('an app in front is no plain success while a prompt nobody can read is still owed', async () => {
+  const { lifecycle } = launchUrlSimulator(async () => ({}), [OBSERVABLE], {
+    device: simulatorApproving(simulator, {}),
+  });
+  await expect(lifecycle.openApplication(launchUrlInput())).resolves.toMatchObject({
+    launchConfirmationProbeFailure: 'unsupported',
+    timing: { runnerDemand: 'none', postOpenObservation: 'observable' },
+  });
+});
+
+test('an approved launch URL with the app in front is a plain success', async () => {
+  const { lifecycle } = launchUrlSimulator(async () => ({}), [OBSERVABLE]);
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+  expect(outcome.launchConfirmationProbeFailure).toBeUndefined();
 });
 
 function snapshots(

@@ -7,10 +7,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
 import { simulatorAddressFor } from './core/simctl.ts';
 import { setAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
-import {
-  CONFIRMATION_PRESENTATION_WINDOW_MS,
-  createLaunchObservationProbe,
-} from './snapshot-observability.ts';
+import { createLaunchObservationProbe } from './snapshot-observability.ts';
 import type {
   SnapshotSourceFailure,
   SnapshotSourceOutcome,
@@ -241,51 +238,6 @@ test.each(['bridge-disconnected', 'continuation-budget-exhausted', 'snapshot-tre
     expect(sleep).not.toHaveBeenCalled();
   },
 );
-
-/** A clock that only sleeping moves, so a wait's length is the time it slept. */
-function sleepingClock() {
-  let now = 0;
-  return {
-    now: () => now,
-    sleep: async (ms: number) => {
-      now += ms;
-    },
-  };
-}
-
-test('an app in front is not observable while a confirmation that iOS still owes can cover it', async () => {
-  const confirmationExpected = vi.fn(async () => true);
-  const { observe } = probe(
-    [acquired(), acquired(), acquired(), failed('foreground-owner-unverified')],
-    sleepingClock(),
-  );
-  await expect(
-    observe.awaitObservable(simulator, 'com.example.app', signal(), { confirmationExpected }),
-  ).resolves.toEqual({ observation: 'unobservable', proof: 'launch-transition' });
-  expect(confirmationExpected).toHaveBeenCalledOnce();
-});
-
-test('an expected confirmation that never appears costs one presentation window', async () => {
-  const clock = sleepingClock();
-  const { observe } = probe([acquired()], clock);
-  await expect(
-    observe.awaitObservable(simulator, 'com.example.app', signal(), {
-      confirmationExpected: async () => true,
-    }),
-  ).resolves.toEqual({ observation: 'observable' });
-  expect(clock.now()).toBe(CONFIRMATION_PRESENTATION_WINDOW_MS);
-});
-
-test('an app in front whose URL needs no confirmation is observable on the first read', async () => {
-  const { observe, acquire, sleep } = probe([acquired()], sleepingClock());
-  await expect(
-    observe.awaitObservable(simulator, 'com.example.app', signal(), {
-      confirmationExpected: async () => false,
-    }),
-  ).resolves.toEqual({ observation: 'observable' });
-  expect(acquire).toHaveBeenCalledOnce();
-  expect(sleep).not.toHaveBeenCalled();
-});
 
 test('a generation whose bridge circuit is open is a failed probe without a bridge round trip', async () => {
   const { observe, acquire, sleep, gate } = probe(
