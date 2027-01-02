@@ -134,6 +134,13 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
   [super selectAll:sender];
 }
 
+- (void)textFieldDidChangeSelection:(UITextField *)textField {
+  UITextPosition *end = textField.endOfDocument;
+  if (![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-caret-at-end"] ||
+      [textField.selectedTextRange.start isEqual:end]) return;
+  textField.selectedTextRange = [textField textRangeFromPosition:end toPosition:end];
+}
+
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)textField {
   (void)textField;
   return ![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-refuse-focus"];

@@ -10,11 +10,8 @@ extension RunnerTests {
   }
 
   func testFieldEditsNeedABoundFieldAndAKeyboard() {
-    XCTAssertNil(Self.simulatorFieldEdits(prepare: { _ in XCTFail("no field to edit"); return nil }, bind: { nil }))
-    var prepared = 0
-    let edits = Self.simulatorFieldEdits(prepare: { _ in prepared += 1; return nil }, bind: { RunnerSimulatorField() })
-    XCTAssertNil(edits)
-    XCTAssertEqual(prepared, 1)
+    XCTAssertNil(Self.simulatorFieldEdits { nil })
+    XCTAssertNil(Self.simulatorFieldEdits(prepare: { _ in nil }, bind: { XCTFail("no keyboard"); return nil }))
   }
 
   /// Before iOS 27 a HID Delete that ends the entry leaves the software keyboard hidden.

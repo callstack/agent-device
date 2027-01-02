@@ -712,6 +712,8 @@ typedef struct { uint64_t hash, identifier; } RunnerElementID;
         id<RunnerEditableElement> current = [self focusedField];
         if (!current) { *stop = YES; return; }
         [current insertText:character];
+        // Longer than one 60 Hz frame: SwiftUI drops onChange(of:) calls when two edits share a frame.
+        usleep(20 * 1000);
         done = NSMaxRange(range) == text.length;
       }];
   }];

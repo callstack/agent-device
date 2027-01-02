@@ -487,9 +487,9 @@ Rejected: setting the value through accessibility (#5351). It skips UIKit's edit
 A daemon started with `AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS=1` can edit a focused simulator field through private accessibility APIs and one HID Delete.
 `RUNNER_PROTOCOL.md` owns the conditions. The runner checks all of them before the first edit and keeps the XCTest route if one is missing. After the first edit the route never changes.
 It inserts one composed character at a time, because a delegate can refuse a longer insertion.
+It waits longer than one frame after each character. SwiftUI drops `onChange(of:)` calls when two edits share a frame, so a verified fill could leave the app with a stale value.
 This route avoids the keyboard dismissal caused by XCTest key records and never touches the clipboard.
 It remains opt-in because range selection can bypass an app's `selectAll:` override and text edits do not produce physical key events.
-SwiftUI also drops `onChange(of:)` calls when two characters land in one frame, so a verified fill can leave the app with a stale value.
 
 #### No XCUICoordinate fallback (amendment, 2026-12)
 

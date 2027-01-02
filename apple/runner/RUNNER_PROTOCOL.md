@@ -295,16 +295,18 @@ With `simulatorFieldEdits: true`, the runner edits the field directly when all o
 - The replacement is 1 to 64 UTF-16 units, has no control characters and no typing delay. Joined emoji contain a format character that counts as one.
 - The target is a `textField` with an identifier and keyboard focus.
 - The field is empty or its text is readable. Text that equals the placeholder does not qualify.
-- The focused AX element binds to the XCTest snapshot by process, element hash and element ID.
 - The simulator has a usable keyboard HID service. An attached viewer can occupy it.
+- The focused AX element binds to the XCTest snapshot by process, element hash and element ID.
+- The field keeps a selection of its whole text. A field that forces the caret to the end does not.
 
-If one is false, the runner keeps the XCTest route. If the binding or the keyboard is missing, `runner.log` has
+If one is false, the runner keeps the XCTest route. If one of the last three is false, `runner.log` has
 `route=simulator-field-edits outcome=unavailable` and the reason. After the first edit the route does not change.
 
 The runner verifies the full UTF-16 selection before one HID Delete. If the field does not read empty
 after it, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and inserts nothing. This includes a field that
 puts its own text into an empty value, such as `$0.00`: no read before the Delete can show that.
 The runner checks the original responder before each grapheme and calls `insertText:` on it.
+It waits 20 ms after each one, because SwiftUI drops `onChange(of:)` calls when two edits share a frame.
 It keeps the warmup read and replacement verification.
 
 By default on an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.

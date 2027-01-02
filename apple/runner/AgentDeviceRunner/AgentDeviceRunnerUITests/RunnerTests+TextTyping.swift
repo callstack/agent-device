@@ -155,9 +155,14 @@ extension RunnerTests {
          let snapshot = initialTarget?.snapshot, snapshot.elementType == .textField,
          !snapshot.identifier.isEmpty, snapshotHasKeyboardFocus(snapshot),
          let pid = Self.processIdentifier(of: app) {
-        switch textValueForClear(snapshot) {
+        let value = textValueForClear(snapshot)
+        switch value {
         case .empty, .text:
-          reader.simulatorEdits = Self.simulatorFieldEdits { RunnerSimulatorField.bind(snapshot, pid: pid_t(pid)) }
+          reader.simulatorEdits = Self.simulatorFieldEdits {
+            let field = RunnerSimulatorField.bind(snapshot, pid: pid_t(pid))
+            if case .text(let text) = value, field?.select(text) != true { return nil }
+            return field
+          }
         case .placeholder, .unreadable: break
         }
       }

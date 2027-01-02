@@ -716,15 +716,16 @@ extension RunnerTests {
     let keyboard: RunnerSimulatorKeyboard
   }
 
-  /// Everything the field-edit route needs, or nil with the reason logged. Sends nothing, so the
+  /// Everything the field-edit route needs, or nil with the reason logged. Edits nothing, so the
   /// caller can still choose the XCTest route.
   static func simulatorFieldEdits(
     prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:),
     bind: () -> RunnerSimulatorField?
   ) -> SimulatorFieldEdits? {
-    var failure: NSString? = "the focused field could not be bound"
-    guard let field = bind(), let keyboard = prepare(&failure) else {
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=%@", failure ?? "unknown")
+    var failure: NSString?
+    guard let keyboard = prepare(&failure), let field = bind() else {
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=%@",
+            failure ?? "the focused field could not be bound or its text could not be selected")
       return nil
     }
     NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits")

@@ -5,6 +5,20 @@ extension RunnerTests {
 #if AGENT_DEVICE_RUNNER_UNIT_TESTS && os(iOS)
 #if targetEnvironment(simulator)
   @MainActor
+  func testFieldThatKeepsItsCaretAtTheEndUsesTheXCTestRoute() throws {
+    guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
+    let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-caret-at-end"])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let command = try runnerCommandFixture(
+      #"{"command":"type","text":"birch","textEntryMode":"replace","x":\#(field.frame.midX),"y":\#(field.frame.midY),"simulatorFieldEdits":true}"#
+    )
+    let response = try executeTypeCommand(activeApp: app, command: command)
+    XCTAssertTrue(response.ok, String(describing: response.error))
+    XCTAssertEqual(field.value as? String, "birch")
+  }
+
+  @MainActor
   func testSimulatorFieldEditsReplaceWithoutCommandAAndRespectRefusedEdits() throws {
     guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
     for (prefilled, refuse) in [(true, false), (true, true), (false, true)] {
