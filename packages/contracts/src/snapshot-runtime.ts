@@ -40,6 +40,8 @@ export type SnapshotRuntimeExecution = Readonly<Omit<RunnerContext, 'appBundleId
 
 /** Neutral snapshot intent. The request binding supplies exact-owner authority. */
 export type CaptureSnapshotInput = Readonly<{
+  /** A comparison sample only. The first-screen stability loop always follows it with a live read. */
+  firstScreenBaseline?: true;
   options?: Readonly<Omit<SnapshotOptions, 'signal'>>;
   execution?: SnapshotRuntimeExecution;
   /**

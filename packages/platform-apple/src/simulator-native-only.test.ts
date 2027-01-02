@@ -78,8 +78,11 @@ test('only a local iPhone or iPad simulator is native-only, and only when the da
   }
 });
 
-const bindRuntime = async (device: DeviceInfo) =>
-  await createApplePlatformRuntime(platformRuntimeHostFixture()).bind({
+const bindRuntime = async (
+  device: DeviceInfo,
+  runtime = createApplePlatformRuntime(platformRuntimeHostFixture()),
+) =>
+  await runtime.bind({
     device,
     intent: { kind: 'ordinary' },
     scope: {
@@ -473,4 +476,174 @@ test('a failed simctl screenshot reports its own error instead of a runner captu
   setMode(undefined);
   await expect(capture()).resolves.toMatchObject({ simulatorCaptureSource: 'xctest' });
   expect(captureWithRunner).toHaveBeenCalledOnce();
+});
+
+test('only the first comparison can use the complete launch tree, never the live press', async () => {
+  const host = bridgePresentingHost();
+  const source = sourceReturning(bridgeAcquisition());
+  const route = createAppleSnapshotRoute(host, {
+    source,
+    targets: targetsResolvedBy(async () => target),
+  });
+  const signal = new AbortController().signal;
+
+  const { captureSnapshot } = bindAppleSnapshotRuntime(
+    host,
+    { device: ios, signal, appBackend: 'xctest' },
+    route,
+  );
+  await route.awaitObservable(ios, input.options.appBundleId, signal);
+  const press = { options: { ...input.options, interactiveOnly: true } };
+  const baseline = { ...press, firstScreenBaseline: true } as const;
+  await captureSnapshot(baseline);
+
+  expect(source.acquire).toHaveBeenCalledTimes(1);
+  await captureSnapshot(press);
+  await captureSnapshot(baseline);
+  expect(source.acquire).toHaveBeenCalledTimes(3);
+  await route.awaitObservable(ios, input.options.appBundleId, signal);
+  await captureSnapshot(press);
+  expect(source.acquire).toHaveBeenCalledTimes(5);
+  await route.shutdown();
+});
+
+test('an unpresentable launch sample falls through to a fresh capture', async () => {
+  const host = bridgePresentingHost();
+  const source = sourceReturning(bridgeAcquisition());
+  const route = createAppleSnapshotRoute(host, {
+    source,
+    targets: targetsResolvedBy(async () => target),
+  });
+  const signal = new AbortController().signal;
+  const { captureSnapshot } = bindAppleSnapshotRuntime(
+    host,
+    { device: ios, signal, appBackend: 'xctest' },
+    route,
+  );
+  await route.awaitObservable(ios, input.options.appBundleId, signal);
+  vi.mocked(host.snapshot.presentIosAcquisition).mockRejectedValueOnce(new Error('invalid sample'));
+  await captureSnapshot({
+    firstScreenBaseline: true,
+    options: { ...input.options, interactiveOnly: true },
+  });
+  expect(source.acquire).toHaveBeenCalledTimes(2);
+  expect(host.snapshot.presentIosAcquisition).toHaveBeenCalledTimes(2);
+  await route.shutdown();
+});
+
+test.each([true, false])(
+  'capture uses the live route when the sample cannot serve the request (interactive %s)',
+  async (interactiveOnly) => {
+    const host = bridgePresentingHost();
+    const source = sourceReturning(bridgeAcquisition());
+    let pending = false;
+    const resolveTarget = vi.fn(async () => {
+      if (pending) {
+        pending = false;
+        throw new Error('simulator-target-discovery-pending');
+      }
+      return target;
+    });
+    const route = createAppleSnapshotRoute(host, {
+      source,
+      targets: targetsResolvedBy(resolveTarget),
+    });
+    const signal = new AbortController().signal;
+    const { captureSnapshot } = bindAppleSnapshotRuntime(
+      host,
+      { device: ios, signal, appBackend: 'xctest' },
+      route,
+    );
+    await route.awaitObservable(ios, input.options.appBundleId, signal);
+    pending = interactiveOnly;
+    await captureSnapshot({
+      firstScreenBaseline: true,
+      options: { ...input.options, interactiveOnly },
+    });
+    expect(source.acquire).toHaveBeenCalledTimes(2);
+    expect(resolveTarget).toHaveBeenCalledTimes(interactiveOnly ? 3 : 2);
+    await route.shutdown();
+  },
+);
+
+test.each(['truncated', 'expired', 'replaced', 'different-generation', 'cancelled'] as const)(
+  'launch baseline rejects %s evidence',
+  async (scenario) => {
+    vi.useFakeTimers();
+    try {
+      const sample = bridgeAcquisition();
+      const result = {
+        ...sample,
+        acquisition: {
+          ...sample.acquisition,
+          truncated: scenario === 'truncated',
+          lineage: {
+            ...sample.acquisition.lineage,
+            generation: scenario === 'different-generation' ? 'other' : target.generation,
+          },
+        },
+      };
+      let current: typeof target = target;
+      const route = createAppleSnapshotRoute(bridgePresentingHost(), {
+        source: sourceReturning(result),
+        targets: targetsResolvedBy(async (_device, _app, signal) => {
+          signal.throwIfAborted();
+          return current;
+        }),
+      });
+      const ctrl = new AbortController();
+      await route.awaitObservable(ios, input.options.appBundleId, ctrl.signal);
+      if (scenario === 'expired') vi.advanceTimersByTime(501);
+      if (scenario === 'replaced') current = { ...target };
+      if (scenario === 'cancelled') ctrl.abort();
+      const take = route.takeLaunchBaseline!(ios, input.options.appBundleId, ctrl.signal);
+      if (scenario === 'cancelled') await expect(take).rejects.toBe(ctrl.signal.reason);
+      else expect(await take).toBeUndefined();
+      await route.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+test('the bound native runtime prepares both helpers before launch without sending input', async () => {
+  const events: string[] = [];
+  const { host, prewarmRunnerSession } = simulatorHost({ events });
+  const contact = await import('./simulator-input/contact.ts');
+  const route = await import('./snapshot-route.ts');
+  const display = await import('./simulator-display/runtime.ts');
+  const snapshots = createAppleSnapshotRoute(host);
+  const screen = display.createSimulatorDisplayRuntime();
+  vi.spyOn(display, 'createSimulatorDisplayRuntime').mockReturnValueOnce({
+    ...screen,
+    prewarm: vi.fn(),
+  });
+  vi.spyOn(route, 'createAppleSnapshotRoute').mockReturnValueOnce({
+    ...snapshots,
+    prepareNativeReader: async () => {
+      events.push('reader');
+    },
+    awaitObservable: async () => OBSERVABLE,
+  });
+  const sender = vi.spyOn(contact, 'prewarmSimulatorInput').mockImplementation(async () => {
+    events.push('sender');
+  });
+  const send = vi
+    .spyOn(contact, 'sendSimulatorContact')
+    .mockRejectedValue(new Error('unexpected input'));
+  const runtime = createApplePlatformRuntime(host);
+  try {
+    await using binding = await bindRuntime(ios, runtime);
+    await binding.operations.openApplication!(openInput());
+    expect(events).toContain('open');
+    const beforeLaunch = events.slice(0, events.indexOf('open'));
+    expect(beforeLaunch).toContain('reader');
+    expect(beforeLaunch).toContain('sender');
+    expect(sender).toHaveBeenCalledExactlyOnceWith(target.simulator, expect.any(AbortSignal));
+    expect(send).not.toHaveBeenCalled();
+    expect(prewarmRunnerSession).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown?.();
+    vi.restoreAllMocks();
+  }
 });

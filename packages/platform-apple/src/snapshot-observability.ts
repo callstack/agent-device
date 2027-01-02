@@ -109,6 +109,11 @@ function launchDeadline(registering: boolean) {
 
 export function createLaunchObservationProbe(
   deps: Readonly<{
+    onAcquired?: (
+      device: DeviceInfo,
+      target: SimulatorSnapshotTarget,
+      result: import('@agent-device/contracts/snapshot-runtime').SnapshotRuntimeAcquiredResult,
+    ) => void;
     source: SimulatorSnapshotSource;
     resolveTarget: SimulatorSnapshotTargetResolver['resolveTarget'];
     clock: PlatformRuntimeHost['clock'];
@@ -145,6 +150,7 @@ export function createLaunchObservationProbe(
           return probeFailed({ source: 'circuit' });
         }
         const outcome = await deps.source.acquire({ target, hint, signal });
+        if (outcome.stage === 'acquired') deps.onAcquired?.(device, target, outcome);
         if (outcome.stage !== 'failed') return { observation: 'observable' };
         signal.throwIfAborted();
         const { kind, code } = outcome.failure;

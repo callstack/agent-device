@@ -31,6 +31,23 @@ type AppleSnapshotRequest = Readonly<{
   appBackend: MacOsAppBackend;
 }>;
 
+function launchComparisonOptions(input: CaptureSnapshotInput) {
+  const options = input.options;
+  return input.firstScreenBaseline &&
+    options?.appBundleId &&
+    options.interactiveOnly === true &&
+    !options.raw &&
+    !options.scope &&
+    options.depth === undefined &&
+    !options.customActions &&
+    !options.preferredBackend &&
+    !options.transient &&
+    !options.foregroundOwnerProof &&
+    options.acquisitionIntent !== 'surface-observation'
+    ? options
+    : undefined;
+}
+
 /** Apple-owned selection between app snapshots and explicit macOS surface snapshots. */
 export function bindAppleSnapshotRuntime(
   host: PlatformRuntimeHost,
@@ -57,6 +74,22 @@ export function bindAppleSnapshotRuntime(
     const signal = captureSnapshotSignal(request.signal, input);
     return await route.captureForegroundOwner(request.device, input, signal);
   };
+  async function compareLaunch(
+    route: AppleSnapshotRoute,
+    input: CaptureSnapshotInput,
+    signal: AbortSignal,
+  ) {
+    const options = launchComparisonOptions(input);
+    if (!options?.appBundleId) return;
+    const sample = await route.takeLaunchBaseline?.(request.device, options.appBundleId, signal);
+    if (!sample) return;
+    try {
+      return await host.snapshot.presentIosAcquisition(sample, options);
+    } catch {
+      signal.throwIfAborted();
+      return undefined;
+    }
+  }
   const captureSnapshot = async (input: CaptureSnapshotInput) => {
     if (input.options?.attachForegroundOwner === true) return await captureForegroundOwner(input);
     if (input.options?.observeOnly === true) {
@@ -83,6 +116,10 @@ export function bindAppleSnapshotRuntime(
       return await runnerSnapshot(input, { code: 'no-bridge-route' });
     }
     const signal = captureSnapshotSignal(request.signal, input);
+    if (nativeOnly) {
+      const sample = await compareLaunch(route, input, signal);
+      if (sample) return sample;
+    }
     return await route.capture(request.device, input, signal, runnerSnapshot);
   };
   return Object.freeze({

@@ -66,6 +66,7 @@ type AppleLifecycleParams = Readonly<{
   signal: AbortSignal;
   /** The Simulator bridge's launch observation, when the runtime binds one (local Simulators). */
   observation?: LaunchObservationPort;
+  prewarmInput?: (device: DeviceInfo) => void;
   prewarmDisplay?: (device: DeviceInfo) => void;
 }>;
 
@@ -143,6 +144,7 @@ export function bindAppleApplicationLifecycleWithServices(
       adoptReadiedDevice(readied);
     },
     openApplication: async (input) => {
+      if (input.surface !== 'springboard' && !params.signal.aborted) params.prewarmInput?.(device);
       const result = await openAppleApplication(params.host, binding, input, params.observation);
       params.prewarmDisplay?.(device);
       return result;

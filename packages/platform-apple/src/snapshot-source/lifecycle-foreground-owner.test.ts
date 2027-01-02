@@ -54,3 +54,19 @@ test('a closed manager refuses a foreground-owner read without starting a bridge
   await assert.rejects(manager.readForegroundOwner(ownerRead()), isClosedSourceFailure);
   assert.equal(fixture.processes.length, 0);
 });
+
+test('concurrent launch preparations share one guest and leave ownership to the first read', async () => {
+  const fixture = createLifecycleFixture();
+  const manager = new SnapshotBridgeManager(fixture.host);
+  await Promise.all([manager.prepare(ownerRead()), manager.prepare(ownerRead())]);
+  assert.equal(fixture.processes.length, 1);
+  assert.equal(fixture.sockets[0]!.requests.length, 0);
+  await manager.request({ target, bridge, limits, maxDepth: 10, deadline: deadline() });
+  assert.equal(fixture.processes.length, 1);
+  assert.deepEqual(
+    fixture.sockets[0]!.requests.map((request) => request.verb),
+    ['describe'],
+  );
+  await manager.close();
+  await assert.rejects(manager.prepare(ownerRead()), isClosedSourceFailure);
+});

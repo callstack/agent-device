@@ -25,12 +25,19 @@ import { createSystemSurfaceForegroundProbe } from './system-surface-foreground.
 import type {
   CaptureSnapshotInput,
   SnapshotResult,
+  SnapshotRuntimeAcquiredResult,
 } from '@agent-device/contracts/snapshot-runtime';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 
 export type AppleSnapshotRoute = LaunchObservationPort &
   Omit<SnapshotRouter, 'isBridgeDisabled'> &
   Readonly<{
+    takeLaunchBaseline?(
+      device: DeviceInfo,
+      app: string,
+      signal: AbortSignal,
+    ): Promise<SnapshotRuntimeAcquiredResult | undefined>;
+    prepareNativeReader?(device: DeviceInfo, signal: AbortSignal): Promise<void>;
     hitTest?: SimulatorSnapshotSource['hitTest'];
     /**
      * Captures a named app or discovers it from the foreground PID on attach.
@@ -108,16 +115,71 @@ export function createAppleSnapshotRoute(
     },
     options.systemSurfaceForeground ?? createSystemSurfaceForegroundProbe(),
   );
+  // One short-lived launch observation per route. A regular depth limit affects presentation
+  // only. Reproject the complete acquisition for comparison, never for target resolution.
+  let launch:
+    | { target: SimulatorSnapshotTarget; result: SnapshotRuntimeAcquiredResult; at: number }
+    | undefined;
+  let expiry: NodeJS.Timeout | undefined;
+  const clearLaunch = () => {
+    clearTimeout(expiry);
+    launch = undefined;
+  };
+  const maxAgeMs = 500;
   const observation = createLaunchObservationProbe({
+    onAcquired(device, target, result) {
+      if (
+        !isNativeOnlyIosSimulator(device) ||
+        result.acquisition.truncated !== false ||
+        result.acquisition.intent !== 'full' ||
+        result.acquisition.lineage.generation !== target.generation
+      )
+        return;
+      clearLaunch();
+      launch = { target, result, at: performance.now() };
+      expiry = setTimeout(clearLaunch, maxAgeMs).unref();
+    },
     source,
     resolveTarget: targets.resolveTarget,
     clock: host.clock,
     isBridgeDisabled: router.isBridgeDisabled,
   });
   return Object.freeze({
-    awaitObservable: observation.awaitObservable,
+    awaitObservable: async (device, app, signal) => {
+      clearLaunch();
+      return observation.awaitObservable(device, app, signal);
+    },
+    takeLaunchBaseline: async (device, app, signal) => {
+      const sample = launch;
+      if (!sample || sample.target.simulator.udid !== device.id || !hasSimulatorBridge(device))
+        return;
+      const current = await targets.resolveTarget(device, app, signal).catch(() => {
+        signal.throwIfAborted();
+        return undefined;
+      });
+      // This observation is only the earlier half of a comparison. The live half
+      // still goes through the router, including its system-surface probe.
+      if (
+        launch !== sample ||
+        current !== sample.target ||
+        router.isBridgeDisabled(current) ||
+        performance.now() - sample.at >= maxAgeMs
+      )
+        return;
+      clearLaunch();
+      return sample.result;
+    },
     capture: router.capture,
     hitTest: source.hitTest,
+    prepareNativeReader: async (device, signal) => {
+      if (!source.prepare || !isNativeOnlyIosSimulator(device)) return;
+      const { simulatorAddressFor } = await import('./core/simctl.ts');
+      await source.prepare({
+        simulator: simulatorAddressFor(device),
+        runtime: await targets.readRuntime(device, signal),
+        signal,
+      });
+    },
     captureForegroundOwner: async (device, input, signal) => {
       // Loaded only by the attach path, so ordinary snapshot routing evaluates none of it.
       const { captureForegroundOwner } = await import('./snapshot-foreground-owner.ts');
@@ -128,6 +190,9 @@ export function createAppleSnapshotRoute(
         signal,
       );
     },
-    shutdown: router.shutdown,
+    shutdown: async () => {
+      clearLaunch();
+      await router.shutdown();
+    },
   });
 }

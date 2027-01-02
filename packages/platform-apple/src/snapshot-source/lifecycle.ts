@@ -135,6 +135,15 @@ export class SnapshotBridgeManager {
     this.host = host;
   }
 
+  async prepare(input: SnapshotForegroundOwnerRequest): Promise<void> {
+    if (this.closed) throw closedSourceRefusal();
+    const key = sessionKey(input.simulator);
+    await this.withSimulatorLock(key, input.deadline, async (turn) => {
+      if (refusedByClose(this.closed, turn)) throw closedSourceRefusal();
+      await this.ensureSession(key, input, input.deadline, turn);
+    });
+  }
+
   async request(input: SnapshotBridgeRequest): Promise<SnapshotBridgeEnvelope> {
     if (this.closed) throw closedSourceRefusal();
     const key = sessionKey(input.target.simulator);
