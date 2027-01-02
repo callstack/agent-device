@@ -4,6 +4,7 @@ import type { Interactor } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
+import { simulatorApproving } from './launch-confirmation.fixtures.ts';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import type { LaunchObservation } from './snapshot-observability.ts';
@@ -189,7 +190,7 @@ export function launchUrlSimulator(
         },
       },
     },
-    device: legs.device ?? simulator,
+    device: legs.device ?? simulatorApproving(simulator, { example: 'com.example.app' }),
     signal: new AbortController().signal,
     observation: {
       awaitObservable: async () => {

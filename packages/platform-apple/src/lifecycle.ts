@@ -242,6 +242,7 @@ async function openAppleApplication(
       localIosSimulator,
       {
         observation,
+        confirmationExpected: confirmationExpectation(binding, launch),
         ...(host.nativeOnly
           ? { confirmationUnreadable: launch.confirmation !== undefined }
           : {
@@ -398,6 +399,18 @@ function confirmationAnswer(
       input.execution.requestDeadlineAtMs,
     );
   };
+}
+
+/** Whether iOS still has to ask before it opens this launch's URL, for a URL it may hold. */
+function confirmationExpectation(
+  binding: BoundAppleInteractor,
+  { confirmation }: AppleLaunchPlan,
+): (() => Promise<boolean>) | undefined {
+  if (!confirmation) return undefined;
+  return async () =>
+    await (
+      await loadLaunchConfirmation()
+    ).expectsLaunchConfirmation(binding.device, confirmation, binding.signal);
 }
 
 /**

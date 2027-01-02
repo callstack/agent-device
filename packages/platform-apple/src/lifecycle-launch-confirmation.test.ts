@@ -5,7 +5,7 @@ import { AppError } from '@agent-device/kernel/errors';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
 import type { LaunchObservation } from './snapshot-observability.ts';
-import { alertNotFound, CONFIRMATION } from './launch-confirmation.fixtures.ts';
+import { alertNotFound, CONFIRMATION, simulatorApproving } from './launch-confirmation.fixtures.ts';
 import {
   COMING_UP,
   LAUNCH_URL,
@@ -26,6 +26,11 @@ import {
  * and failing it. The host-AX settle around it lives here too because every confirmation case is
  * reached through an unobservable launch verdict.
  */
+
+vi.mock('./core/simulator-preferences.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./core/simulator-preferences.ts')>()),
+  readGuestSimulatorPreferences: vi.fn(async () => null),
+}));
 
 vi.mock('./core/app-resolution.ts', async () => {
   const fixtures = await import('./lifecycle.fixtures.ts');
@@ -51,6 +56,41 @@ test('a launch URL the bridge sees land in the app never reaches the runner', as
   expect(prewarmRunnerSession).not.toHaveBeenCalled();
   expect(interactor.awaitAlert).not.toHaveBeenCalled();
   expect(events).toEqual(['release', `open ${LAUNCH_URL}`, 'observe observable']);
+});
+
+test('a prompt iOS still owes is answered even though the bridge saw the app first', async () => {
+  const { lifecycle, events } = launchUrlSimulator(async () => CONFIRMATION, [OBSERVABLE], {
+    device: simulatorApproving(simulator, {}),
+  });
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBe('accepted');
+  expect(events).toEqual([
+    'release',
+    `open ${LAUNCH_URL}`,
+    'observe observable',
+    'alert wait',
+    'alert accept',
+    'observe observable',
+  ]);
+});
+
+test('a prompt iOS owes but never shows leaves the app observable', async () => {
+  const { lifecycle, interactor } = launchUrlSimulator(
+    async () => {
+      throw alertNotFound();
+    },
+    [OBSERVABLE],
+    { device: simulatorApproving(simulator, {}) },
+  );
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(interactor.awaitAlert).toHaveBeenCalledOnce();
+  expect(outcome.launchConfirmation).toBeUndefined();
+  expect(outcome.launchConfirmationProbeFailure).toBeUndefined();
+  expect(outcome.timing.postOpenObservation).toBe('observable');
 });
 
 /** Verdicts that prove nothing about whether the app came up, so the sheet is still read. */

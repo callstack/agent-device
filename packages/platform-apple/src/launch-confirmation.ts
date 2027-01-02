@@ -13,6 +13,10 @@ import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { alertIfPresent } from './alert.ts';
 import { resolveIosSimulatorDeepLinkBundleId } from './core/app-resolution.ts';
 import {
+  readGuestSimulatorPreferences,
+  readHostSimulatorPreferences,
+} from './core/simulator-preferences.ts';
+import {
   isRunnerMainThreadTimeoutError,
   RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
 } from '@agent-device/apple-runner';
@@ -60,6 +64,35 @@ const NEXT_PRESS_COST_MS = 2 * (RUNNER_READY_PREFLIGHT_TIMEOUT_MS + DEFAULT_ALER
 
 /** A custom-scheme launch URL SpringBoard may hold for the session app it was checked for. */
 export type LaunchConfirmationTarget = Readonly<{ url: string; appBundleId: string }>;
+
+const SCHEME_APPROVAL_DOMAIN = 'com.apple.launchservices.schemeapproval';
+/** An unanswered read leaves the confirmation expected, which only costs its window. */
+const SCHEME_APPROVAL_READ_TIMEOUT_MS = 3_000;
+/** LaunchServices names an approval by who hands the URL over; `simctl openurl` is this requester. */
+const SIMCTL_APPROVAL_PREFIX = 'com.apple.CoreSimulator.CoreSimulatorBridge-->';
+
+/**
+ * Whether iOS still has to ask before it opens the launch URL: it records the app the user approved
+ * for each scheme, and asks again only for another app. The record outlives an uninstalled app. A
+ * simulator with no record yet has approved nothing. Apple's own apps open without asking and leave
+ * no record.
+ */
+export async function expectsLaunchConfirmation(
+  device: DeviceInfo,
+  { url, appBundleId }: LaunchConfirmationTarget,
+  signal: AbortSignal,
+): Promise<boolean> {
+  if (appBundleId.startsWith('com.apple.')) return false;
+  // The record keeps the scheme as the URL spelled it, and iOS asks again for another casing.
+  const approval = `${SIMCTL_APPROVAL_PREFIX}${url.slice(0, url.indexOf(':'))}`;
+  const recorded = await readHostSimulatorPreferences(device, SCHEME_APPROVAL_DOMAIN);
+  if (recorded?.[approval] === appBundleId) return false;
+  const current = await readGuestSimulatorPreferences(device, SCHEME_APPROVAL_DOMAIN, {
+    timeoutMs: SCHEME_APPROVAL_READ_TIMEOUT_MS,
+    signal,
+  });
+  return current?.[approval] !== appBundleId;
+}
 
 /** The device reads and the answer one launch confirmation needs, bound to the session app. */
 export type LaunchConfirmationPort = Readonly<{
