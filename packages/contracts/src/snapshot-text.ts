@@ -181,6 +181,9 @@ export function sharedReadableText(
   return text && others.every((other) => other === text) ? text : undefined;
 }
 
+/** ARIA roles of web fields, matched as written so a native `ComboBox` keeps its own rule. */
+const WEB_FIELD_ROLES = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton']);
+
 /**
  * Editable / expandable text-bearing element types whose live on-screen value can exceed
  * the captured snapshot text. For these the readable text prefers `value`, and a backend
@@ -189,6 +192,7 @@ export function sharedReadableText(
 export function prefersValueForReadableText(type: string): boolean {
   const normalized = normalizeType(type);
   return (
+    WEB_FIELD_ROLES.has(type) ||
     normalized.includes('textfield') ||
     normalized.includes('securetextfield') ||
     normalized.includes('searchfield') ||

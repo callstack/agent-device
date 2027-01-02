@@ -120,3 +120,14 @@ describe('normalizeAgentBrowserSnapshot', () => {
     expect(result.nodes.map((node) => node.ref)).toEqual(['e2', 'e3', 'e4']);
   });
 });
+
+test.each(['Filter (value: active)', 'Filter value=active', 'Tags [new]: any'])(
+  'an empty field named %j has no value',
+  async (name) => {
+    const { nodes } = await normalizeAgentBrowserSnapshot({
+      snapshot: `- textbox "${name}" [ref=e1]`,
+      refs: { e1: { name, role: 'textbox' } },
+    });
+    expect(nodes[0]).toMatchObject({ label: name, value: undefined });
+  },
+);

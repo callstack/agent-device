@@ -598,6 +598,20 @@ async function assertWebInteractions(context: WebSmokeContext): Promise<void> {
     '5000',
     ...context.common,
   ]);
+  await assertCommandData(
+    context,
+    'read the filled field',
+    ['get', 'text', 'label="Email qa@example.test"'],
+    {
+      text: 'qa@example.test',
+    },
+  );
+  await assertCommandData(
+    context,
+    'assert the filled field',
+    ['is', 'text', 'label="Email qa@example.test"', 'qa@example.test'],
+    { pass: true },
+  );
   await runStep(context, 'type into the field below the viewport', [
     'find',
     'label',
