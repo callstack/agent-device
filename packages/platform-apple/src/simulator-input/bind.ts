@@ -56,6 +56,25 @@ type Proof = Readonly<{
   hit: NativeAxHit;
 }>;
 
+function requirePrimaryTap({
+  execution,
+  options,
+}: Parameters<PlatformRuntimeOperations['tapPoint']>[0]) {
+  if (
+    execution?.surface === 'springboard' ||
+    options.surface === 'springboard' ||
+    options.tapOrigin === 'ref-plan' ||
+    options.button !== 'primary' ||
+    options.count !== 1 ||
+    options.doubleTap ||
+    options.jitterPx ||
+    !Number.isInteger(options.holdMs) ||
+    options.holdMs < 0 ||
+    options.holdMs > MAX_CONTACT_DURATION_MS
+  )
+    refuse('use one primary app tap without jitter');
+}
+
 export function bindNativePress(
   device: DeviceInfo,
   signal: AbortSignal,
@@ -177,22 +196,11 @@ export function bindNativePress(
         ? { ...verdict, innerSwitchVerified: true }
         : verdict;
     },
-    tapPoint: async ({ appBundleId, point, options, execution }) => {
+    tapPoint: async (input) => {
+      const { appBundleId, point, options } = input;
       const prior = pending;
       pending = undefined;
-      if (
-        execution?.surface === 'springboard' ||
-        options.surface === 'springboard' ||
-        options.tapOrigin === 'ref-plan' ||
-        options.button !== 'primary' ||
-        options.count !== 1 ||
-        options.doubleTap ||
-        options.jitterPx ||
-        !Number.isInteger(options.holdMs) ||
-        options.holdMs < 0 ||
-        options.holdMs > MAX_CONTACT_DURATION_MS
-      )
-        refuse('use one primary app tap without jitter');
+      requirePrimaryTap(input);
       const proof =
         options.tapOrigin === 'coordinate' ? await prove(appBundleId, point, signal) : prior;
       if (
