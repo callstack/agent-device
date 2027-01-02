@@ -1,7 +1,7 @@
 // Sends serialized contacts from inside an iOS Simulator, without XCTest. Run it with `simctl spawn`.
 //
 // Send the next line only after a complete reply.
-// stdin:  one JSON line {"expectedPid":pid,"points":[[ms,x,y,x2,y2,...],...],"settled":bool}, in portrait points.
+// stdin:  one JSON line {"expectedPid":pid,"points":[[ms,x,y,x2,y2,...],...]}, in portrait points.
 //         {"prepare":true} waits for a sender with a delivery observer.
 //         Keep stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
@@ -37,8 +37,6 @@ static const size_t kMaxPoints = 2000;
 static const double kMaxDurationMs = 10100; // 10 s hold plus the runner's 100 ms swipe travel.
 
 static RunnerHIDFunctions hid;
-static int (*copyAttribute)(CFTypeRef, long, CFTypeRef *);
-
 typedef struct {
   _Atomic bool stop;              // the other side ended, or a signal came
   _Atomic int expected;           // foreground app
@@ -49,10 +47,6 @@ typedef struct {
   _Atomic int stranger;           // another process that got a touch, or 0
   _Atomic bool lifting;
   _Atomic bool lifted;            // the expected process was told that the finger went up
-  _Atomic double askedAt;         // the open question to the app, or -1
-  _Atomic double answer[2];       // the newest answer: asked, answered
-  _Atomic unsigned answers;       // odd while `answer` changes
-  _Atomic unsigned failedReads;   // questions that ended without an answer
   _Atomic int front;              // the app in front, or 0
   _Atomic double frontAt;         // when that reading began
 } Shared;
@@ -81,8 +75,7 @@ static NSString *resolveFunctions(void) {
   void *quartz = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_NOW);
   void *backboard = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_NOW);
   if (!ax || !quartz || !backboard) return @"AXRuntime, QuartzCore or BackBoardServices";
-  copyAttribute = dlsym(ax, "AXUIElementCopyAttributeValue");
-  return copyAttribute ? nil : @"AXUIElementCopyAttributeValue";
+  return nil;
 }
 
 static id ask(id target, const char *selector) {
@@ -106,12 +99,6 @@ static NSString *displayRotation(id display) {
 static int elementPid(id element) {
   const SEL name = sel_registerName("pid");
   return [element respondsToSelector:name] ? ((int (*)(id, SEL))objc_msgSend)(element, name) : 0;
-}
-
-static id frontApp(int *pid) {
-  id app = ask(NSClassFromString(@"AXElement"), "primaryApp");
-  *pid = elementPid(app);
-  return app;
 }
 
 static BOOL supportsLegacyTouch(NSOperatingSystemVersion version) {
@@ -245,36 +232,10 @@ static BOOL observeDelivery(void) {
   }
 }
 
-// Asks the app for one attribute at a time. UIKit answers on the app's main thread, so the answer shows
-// that this thread ran after the question. It does not show that the app handled a touch.
-static void *watchApp(void *element) {
-  while (!atomic_load(&finished)) {
-    const double asked = nowMs();
-    atomic_store(&shared.askedAt, asked);
-    CFTypeRef value = NULL;
-    const int error = copyAttribute(element, 5004, &value);
-    const double answered = nowMs();
-    if (value) CFRelease(value);
-    if (error) atomic_fetch_add(&shared.failedReads, 1);
-    else {
-      atomic_fetch_add(&shared.answers, 1);
-      atomic_store(&shared.answer[0], asked);
-      atomic_store(&shared.answer[1], answered);
-      atomic_fetch_add(&shared.answers, 1);
-    }
-    // The question closes last, so that the lift check cannot miss how it ended.
-    atomic_store(&shared.askedAt, -1);
-    usleep(3000);
-  }
-  CFRelease(element);
-  dispatch_group_leave(watchers);
-  return NULL;
-}
 static void readFront(void) {
   @autoreleasepool {
     const double began = nowMs();
-    int pid = 0;
-    frontApp(&pid);
+    const int pid = elementPid(ask(NSClassFromString(@"AXElement"), "primaryApp"));
     atomic_store(&shared.front, pid);
     atomic_store(&shared.frontAt, began);
   }
@@ -304,16 +265,6 @@ static Failure admitFront(double age) {
     return fail(@"foreground-unproven", @"the simulator took too long to name the app in front; nothing was sent");
   }
   return (Failure){0};
-}
-
-static BOOL takeAnswer(unsigned *seen, double *asked, double *answered) {
-  const unsigned count = atomic_load(&shared.answers);
-  if (count == *seen || count % 2) return NO;
-  *asked = atomic_load(&shared.answer[0]);
-  *answered = atomic_load(&shared.answer[1]);
-  if (atomic_load(&shared.answers) != count) return NO;
-  *seen = count;
-  return YES;
 }
 
 static BOOL start(void *(*body)(void *), void *argument) {
@@ -365,26 +316,9 @@ static void dispatchCancel(void *context) {
   usleep(100000);
 }
 
-static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, BOOL settled, CGSize screen, NSString *rotation) {
+static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, CGSize screen, NSString *rotation) {
   Outcome outcome = {.delivery = @"none"};
   const ContactFrame from = points[0], to = points[count - 1];
-  const double distance = hypot(to.positions[0].x - from.positions[0].x, to.positions[0].y - from.positions[0].y);
-  unsigned seen = 0;
-  double asked = 0, answered = 0, promptMs = 0;
-  if (settled) {
-    const double limit = nowMs() + kStartLimitMs;
-    int answers = 0;
-    // The first answer also pays for the connection, so the second one is the measure.
-    while (answers < 2 && nowMs() < limit && !atomic_load(&shared.stop)) {
-      if (takeAnswer(&seen, &asked, &answered)) answers++;
-      waitUntil(nowMs() + 1);
-    }
-    if (answers < 2) {
-      outcome.failure = fail(@"app-unresponsive", @"the app in front did not answer before the scroll; nothing was sent");
-      return outcome;
-    }
-    promptMs = contactPromptLimit(answered - asked);
-  }
   Class displays = NSClassFromString(@"CADisplay");
   id display = ask(displays, "mainDisplay");
   uint64_t current = 0;
@@ -430,46 +364,22 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   dispatchBoundary(client, down, NO);
   CFRelease(down);
   outcome.delivery = @"cancelled";
-  double travelAt = -1, travelEnded = -1, planned = 0;
-  SettleGate gate = {0};
+  double planned = 0;
   ContactFrame at = from;
   size_t segment = 1;
-  unsigned failedReads = atomic_load(&shared.failedReads);
   while (true) {
-    planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
+    planned = planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
     waitUntil(began + planned);
     const double now = nowMs(), late = now - began - planned;
     outcome.failure = late > kStallLimitMs ? fail(@"host-stalled", @"the host held the contact up; a cancel was sent") : stopReason(began);
     if (!outcome.failure.reason && ![rotation isEqual:displayRotation(display)]) {
       outcome.failure = fail(@"orientation-unverified", @"the display rotated during contact; a cancel was sent");
     }
-    if (!outcome.failure.reason && settled && travelAt < 0 && now - began > kStartLimitMs) {
-      outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; a cancel was sent");
-    }
-    if (!outcome.failure.reason && travelEnded >= 0 && now - travelEnded > kSettleLimitMs) {
-      outcome.failure = fail(@"app-unresponsive", @"the app did not keep up with the scroll; a cancel was sent, and the content may have moved");
-    }
     if (outcome.failure.reason) break;
     // A missed frame is not made up for: that would send a burst of moves.
     planned = fmax(planned, floor((now - began) / kFrameMs) * kFrameMs);
 
-    ContactFrame next = at;
-    if (!settled) {
-      next = frameAt(points, count, &segment, now - began);
-    } else {
-      double along = contactEdge(distance);
-      if (travelAt >= 0 && travelEnded < 0) {
-        along = contactTravel(distance, to.ms, now - travelAt);
-        if (now - travelAt >= to.ms) {
-          travelEnded = now;
-          gate = settleGate(promptMs, now);
-        }
-      } else if (travelEnded >= 0) {
-        along = contactCreep(distance, now - travelEnded);
-      }
-      next.positions[0].x = from.positions[0].x + (to.positions[0].x - from.positions[0].x) * along / distance;
-      next.positions[0].y = from.positions[0].y + (to.positions[0].y - from.positions[0].y) * along / distance;
-    }
+    const ContactFrame next = frameAt(points, count, &segment, now - began);
     if (moved(&next, &at)) {
       CFTypeRef move = createFrame(&next, screen, RunnerDigitizerPosition, true);
       if (!move) {
@@ -481,19 +391,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
       at = next;
     }
 
-    // Read the open question first: the result of a closed one is then already published.
-    const double openSince = atomic_load(&shared.askedAt);
-    if (settled && takeAnswer(&seen, &asked, &answered)) {
-      if (travelAt < 0) {
-        if (asked >= began + kShownMs) travelAt = nowMs();
-      } else if (travelEnded >= 0) {
-        settleAnswer(&gate, asked, answered);
-      }
-    }
-    const unsigned failures = atomic_load(&shared.failedReads);
-    if (failures != failedReads) settleRestart(&gate);
-    failedReads = failures;
-    const BOOL done = settled ? travelEnded >= 0 && settleMayLift(&gate, openSince, nowMs()) : now - began >= to.ms;
+    const BOOL done = now - began >= to.ms;
     if (!done || (reportsTouchDown && !atomic_load(&shared.allDown))) continue;
     outcome.failure = stopReason(began);
     break;
@@ -543,14 +441,12 @@ static Position panelPosition(double x, double y, CGSize screen, NSString *rotat
 static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count) {
   if (![plan isKindOfClass:NSDictionary.class]) return NULL;
   NSArray *rows = plan[@"points"];
-  NSNumber *expected = plan[@"expectedPid"], *settled = plan[@"settled"];
-  if (![expected isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)expected) == CFBooleanGetTypeID() || expected.intValue <= 0 || expected.doubleValue != expected.intValue ||
-      ![settled isKindOfClass:NSNumber.class]) return NULL;
+  NSNumber *expected = plan[@"expectedPid"];
+  if (![expected isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)expected) == CFBooleanGetTypeID() || expected.intValue <= 0 || expected.doubleValue != expected.intValue || plan[@"settled"] != nil) return NULL;
   if (![rows isKindOfClass:NSArray.class] || rows.count < 2 || rows.count > kMaxPoints) return NULL;
   NSArray *first = rows.firstObject;
   if (![first isKindOfClass:NSArray.class] || first.count < 3 || first.count > 1 + 2 * kMaxContacts || first.count % 2 == 0) return NULL;
   const size_t fingers = (first.count - 1) / 2;
-  if (settled.boolValue && fingers != 1) return NULL;
   id rotation = plan[@"rotation"];
   if (rotation && ![@"rot90" isEqual:rotation] && ![@"rot270" isEqual:rotation]) return NULL;
   NSArray *viewport = plan[@"viewport"];
@@ -576,9 +472,9 @@ static ContactFrame *parsePlan(NSDictionary *plan, CGSize screen, size_t *count)
       points[index].positions[i] = panelPosition(x, y, screen, viewport ? rotation : nil);
     }
   }
-  if (rotation && !viewport && (settled.boolValue || fingers != 1 || rows.count != 2 || moved(points, &points[1]))) goto invalid;
+  if (rotation && !viewport && (fingers != 1 || rows.count != 2 || moved(points, &points[1]))) goto invalid;
   *count = rows.count;
-  if (points[*count - 1].ms <= 0 || (settled.boolValue && !moved(points, &points[*count - 1]))) goto invalid;
+  if (points[*count - 1].ms <= 0) goto invalid;
   return points;
 invalid:
   free(points);
@@ -627,28 +523,25 @@ static Outcome sendContact(void) {
   size_t count = 0;
   ContactFrame *points = parsePlan(plan, screen, &count);
   CFTypeRef client = hid.createClient(kCFAllocatorDefault);
-  if (!points || !client) return outcome;
+  if (!points || !client) {
+    free(points);
+    if (client) CFRelease(client);
+    return outcome;
+  }
   atomic_store(&shared.stranger, 0);
   shared.hand = (ContactReceipts){0};
   shared.fingers = (unsigned)points[0].fingers;
   atomic_store(&shared.allDown, false);
   atomic_store(&shared.lifting, false);
   atomic_store(&shared.lifted, false);
-  atomic_store(&shared.answers, 0);
-  const BOOL settled = [plan[@"settled"] boolValue];
   atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
-  atomic_store(&shared.askedAt, -1);
-  int front = 0;
-  id wrapper = ask(frontApp(&front), "uiElement");
-  if (front != atomic_load(&shared.expected)) {
-    outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
-    return outcome;
-  }
-  const SEL raw = sel_registerName("axElement");
-  CFTypeRef element = [wrapper respondsToSelector:raw] ? ((CFTypeRef (*)(id, SEL))objc_msgSend)(wrapper, raw) : NULL;
-  if (settled && (!element || !start(watchApp, (void *)CFRetain(element)))) return outcome;
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  outcome = perform(client, points, count, settled, screen, plan[@"rotation"] ?: @"rot0");
+  // Establish the AX connection before the timed foreground check in perform.
+  if (elementPid(ask(NSClassFromString(@"AXElement"), "primaryApp")) != atomic_load(&shared.expected)) {
+    outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
+  } else {
+    outcome = perform(client, points, count, screen, plan[@"rotation"] ?: @"rot0");
+  }
   @synchronized (observer) {
     atomic_store(&shared.observing, false);
   }
@@ -770,8 +663,7 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   const Supervision supervision = {
     .sender = sender, .link = link, .host = STDIN_FILENO, .stop = &shared.stop, .cancel = dispatchCancel, .context = &ending,
     .prepareMs = kPrepareLimitMs,
-    .contactMs = duration + ([plan[@"settled"] boolValue] ? kStartLimitMs + kSettleLimitMs : 0) +
-      kReceiptLimitMs + kLiftReceiptLimitMs + kSupervisorMarginMs,
+    .contactMs = duration + kReceiptLimitMs + kLiftReceiptLimitMs + kSupervisorMarginMs,
     .stopMs = kStopLimitMs,
   };
   const Supervised result = ordered ? supervise(&supervision)

@@ -74,7 +74,7 @@ static void checkContact(Scenario test, NSString *order, NSString *delivery, NSS
   }
   ContactFrame points[] = {{0, 1, {{10, 20}}}, {20, 1, {{10, 20}}}};
   CFTypeRef client = panelClient(kCFAllocatorDefault);
-  Outcome result = perform(client, points, 2, NO, CGSizeMake(390, 844), @"rot0");
+  Outcome result = perform(client, points, 2, CGSizeMake(390, 844), @"rot0");
   @synchronized (observer) { atomic_store(&shared.observing, false); }
   stopWatchers(result);
   CFRelease(client);
@@ -95,7 +95,7 @@ static void checkDeadSender(void) {
   char *env[] = {NULL};
   assert(!posix_spawn(&worker.pid, args[0], NULL, NULL, args, env));
   BOOL ready = YES;
-  NSDictionary *tap = @{@"points": @[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid": @42, @"settled": @NO};
+  NSDictionary *tap = @{@"points": @[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid": @42};
   NSData *line = [NSJSONSerialization dataWithJSONObject:tap options:0 error:NULL];
   NSData *result = superviseContact(line, CGSizeMake(390, 844), &worker, &ready);
   NSDictionary *report = [NSJSONSerialization JSONObjectWithData:result options:0 error:NULL];

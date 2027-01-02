@@ -69,13 +69,6 @@ static CFTypeRef registryID(CFTypeRef service) {
   return (__bridge CFTypeRef)((__bridge NSDictionary *)service)[@"registryID"];
 }
 
-static int failOnce(CFTypeRef element, long attribute, CFTypeRef *value) {
-  (void)element, (void)attribute, (void)value;
-  assert(atomic_load(&shared.askedAt) > 0);
-  atomic_store(&finished, true);
-  return -25204;
-}
-
 #include "dispatch.h"
 
 int main(void) {
@@ -100,12 +93,6 @@ int main(void) {
       assert([@"rot90" isEqual:displayRotation(display)] == [rotation isEqual:@"rot90"]);
       assert([@"rot270" isEqual:displayRotation(display)] == [rotation isEqual:@"rot270"]);
     }
-
-    copyAttribute = failOnce;
-    assert(start(watchApp, (void *)CFBridgingRetain([NSObject new])));
-    assert(!dispatch_group_wait(watchers, DISPATCH_TIME_FOREVER));
-    assert(atomic_load(&shared.failedReads) == 1 && atomic_load(&shared.answers) == 0);
-    assert(atomic_load(&shared.askedAt) == -1);
 
     assert(supportsLegacyTouch((NSOperatingSystemVersion){26, 2, 0}));
     assert(supportsLegacyTouch((NSOperatingSystemVersion){26, 5, 0}));
@@ -272,7 +259,7 @@ int main(void) {
     Position right = panelPosition(230.25, 115.75, screen, @"rot270");
     assert(left.x == 115.75 && left.y == 613.75);
     assert(right.x == 274.25 && right.y == 230.25);
-    NSMutableDictionary *tapPlan = [@{@"points":@[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid":@13, @"settled":@NO} mutableCopy];
+    NSMutableDictionary *tapPlan = [@{@"points":@[@[@0,@10,@20],@[@20,@10,@20]], @"expectedPid":@13} mutableCopy];
     ContactFrame *plainTap = parsePlan(tapPlan, screen, &count);
     assert(plainTap && count == 2);
     free(plainTap);
@@ -291,13 +278,11 @@ int main(void) {
     rotated[@"points"] = @[@[@0,@10,@20],@[@20,@11,@20]];
     assert(!parsePlan(rotated, screen, &count));
     rotated[@"viewport"] = @[@844,@390];
-    rotated[@"settled"] = @YES;
     ContactFrame *swipe = parsePlan(rotated, screen, &count);
     assert(swipe && count == 2);
     assert(swipe[0].positions[0].x == 370 && swipe[1].positions[0].y == 11);
     free(swipe);
     rotated[@"rotation"] = @"rot90";
-    rotated[@"settled"] = @NO;
     rotated[@"points"] = @[@[@0,@0,@20,@500,@200],@[@100,@30,@40,@510,@205]];
     ContactFrame *turnedPair = parsePlan(rotated, screen, &count);
     assert(turnedPair && turnedPair[0].positions[0].y < 844 && turnedPair[0].positions[0].y > 843);
@@ -311,13 +296,13 @@ int main(void) {
     }
     NSArray *pair = @[@0,@10,@20,@30,@40];
     NSArray *end = @[@100,@20,@20,@30,@10];
-    NSMutableDictionary *plan = [@{@"points":@[pair,end], @"expectedPid":@42, @"settled":@NO} mutableCopy];
+    NSMutableDictionary *plan = [@{@"points":@[pair,end], @"expectedPid":@42} mutableCopy];
     ContactFrame *parsed = parsePlan(plan, screen, &count);
     assert(parsed && count == 2 && parsed[0].fingers == 2 && parsed[1].positions[1].y == 10);
     free(parsed);
     plan[@"settled"] = @YES;
     assert(!parsePlan(plan, screen, &count));
-    plan[@"settled"] = @NO;
+    [plan removeObjectForKey:@"settled"];
     for (NSArray *bad in @[@[@100,@20,@20], @[@100,@20,@20,@390,@10], @[@100,@20,@20,@30]]) {
       plan[@"points"] = @[pair,bad];
       assert(!parsePlan(plan, screen, &count));
