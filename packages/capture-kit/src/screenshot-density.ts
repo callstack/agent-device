@@ -68,7 +68,7 @@ export async function readScreenshotResultMetadata(params: {
   };
 }
 
-function resolveScreenshotPixelDensity(pixelDensity: number | undefined): number {
+export function resolveScreenshotPixelDensity(pixelDensity: number | undefined): number {
   return pixelDensity ?? DEFAULT_SCREENSHOT_PIXEL_DENSITY;
 }
 

@@ -25,6 +25,7 @@ import type { CreateDaemonCommandSurface } from '@agent-device/contracts/daemon-
 import {
   assertSupportedScreenshotPixelDensity,
   readScreenshotResultMetadata,
+  resolveScreenshotPixelDensity,
 } from '@agent-device/capture-kit/screenshot-density';
 import { runtimeExecutionFromContext } from '../core/snapshot-runtime-capture-input.ts';
 import { requestCwd, type DaemonCommandContext } from '../core/context.ts';
@@ -241,12 +242,6 @@ async function executeScreenshot(
       ...(crop ? { crop } : {}),
     });
     const warnings = [...(captured.warnings ?? []), ...(crop?.run?.warnings ?? [])];
-    const metadata = await readScreenshotResultMetadata({
-      device: session.device,
-      path: captured.path,
-      requestedPixelDensity: flags?.screenshotPixelDensity,
-      scale: flags?.screenshotScale,
-    });
     const result = {
       ...captured,
       ...(warnings.length > 0 ? { warnings } : {}),
@@ -258,12 +253,18 @@ async function executeScreenshot(
         displayDensity:
           captured.simulatorCaptureSource === 'simctl' ||
           captured.simulatorCaptureSource === 'display'
-            ? metadata.pixelDensity
+            ? resolveScreenshotPixelDensity(flags?.screenshotPixelDensity) *
+              (flags?.screenshotScale ?? 1)
             : undefined,
         logPath: params.logPath,
         dispatchContext: params.dispatchContext,
       })),
-      ...metadata,
+      ...(await readScreenshotResultMetadata({
+        device: session.device,
+        path: captured.path,
+        requestedPixelDensity: flags?.screenshotPixelDensity,
+        scale: flags?.screenshotScale,
+      })),
     };
     return reservation
       ? await commitScreenshot(reservation, result, {

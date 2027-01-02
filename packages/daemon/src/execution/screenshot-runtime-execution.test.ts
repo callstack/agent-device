@@ -939,10 +939,10 @@ test('a request screen mask reaches the bound simulator capture without changing
   }
 });
 
-test.each([1, 2])(
-  'simulator overlays use the whole display at %ix for a smaller window',
+test.each([1, 2, 0.5])(
+  'simulator overlays use the whole display at %sx for a smaller window',
   async (density) => {
-    const rect = { x: 42, y: 161, width: 298, height: 24 };
+    const rect = { x: 42, y: 160, width: 298, height: 24 };
     const fixture = screenshotRuntimeFixture({
       onCapture: ({ outPath }) => {
         writeSolidPng(outPath, 466 * density, 678 * density);
@@ -950,6 +950,7 @@ test.each([1, 2])(
       },
       snapshotResult: () => ({
         backend: 'xctest',
+        producer: 'apple-runner',
         nodes: [
           { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 381, height: 678 } },
           { index: 1, parentIndex: 0, type: 'TextField', label: 'Username', hittable: true, rect },
@@ -960,7 +961,10 @@ test.each([1, 2])(
     const outPath = path.join(mkdtempForTestSync('panel-overlay'), 'shot.png');
     const req = screenshotRequest({
       positionals: [outPath],
-      flags: { overlayRefs: true, screenshotPixelDensity: density },
+      flags: {
+        overlayRefs: true,
+        ...(density < 1 ? { screenshotScale: density } : { screenshotPixelDensity: density }),
+      },
     });
     const resolved = await resolveScreenshotGenericExecution({
       hostCwd: process.cwd(),
@@ -977,7 +981,7 @@ test.each([1, 2])(
         rect,
         overlayRect: {
           x: 42 * density,
-          y: 161 * density,
+          y: 160 * density,
           width: 298 * density,
           height: 24 * density,
         },
