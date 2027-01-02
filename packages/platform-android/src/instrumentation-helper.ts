@@ -144,6 +144,8 @@ export type AndroidInstrumentationExitResult = {
    * attribute-like assignment, a payload record) or because a line of it was cut at the line limit.
    */
   withheldFields?: Array<MessageField | 'aborted'>;
+  /** The helper ended its own session because no command reached it for its idle window. */
+  sessionEndReason?: 'idle';
 };
 
 const LINE_MAX_CHARS = 4_096;
@@ -174,6 +176,7 @@ const ABORTED_RE = /^INSTRUMENTATION_ABORTED:[ \t]?(.*)$/;
 const PROTOCOL_RECORD_RE = /^INSTRUMENTATION_(?:STATUS|STATUS_CODE|RESULT|CODE|ABORTED|FAILED):/;
 const VALUE_RECORD_RE = /^INSTRUMENTATION_(?:STATUS|RESULT): ([^=]*)=(.*)$/;
 const CODE_RE = /^INSTRUMENTATION_(STATUS_CODE|CODE): (-?\d+)\s*$/;
+const SESSION_ENDED_IDLE_RECORD = 'INSTRUMENTATION_RESULT: sessionEndReason=idle';
 // How `ActivityManagerService` reports an instrumentation it refused to start, before `am` prints
 // INSTRUMENTATION_FAILED. The snapshot helper itself only reports status 1 (a chunk) and 2 (ready).
 const SYSTEM_REFUSAL_REPORTER = 'ActivityManagerService';
@@ -227,6 +230,7 @@ function createInstrumentationOutput() {
       Record<'resultCode' | 'statusCode', number>
   > = {};
   let open: MessageField | undefined;
+  let endedIdle = false;
   const withheld = new Set<MessageField | 'aborted'>();
   // Every non-blank stdout line by kind and key, never by value, for `isSystemRefusal`.
   let shapeLength = 0;
@@ -298,6 +302,7 @@ function createInstrumentationOutput() {
     if (record[1] === 'id' && line.startsWith('INSTRUMENTATION_STATUS:')) {
       reportedBySystem = record[2] === SYSTEM_REFUSAL_REPORTER;
     }
+    if (line === SESSION_ENDED_IDLE_RECORD) endedIdle = true;
     return readMessageRecord(record[1]!, record[2] ?? '', cut);
   };
   const stdout = createLineAssembler(readStdoutLine);
@@ -330,6 +335,7 @@ function createInstrumentationOutput() {
         ...(error !== undefined ? { error: error.trimEnd() } : {}),
         ...(stack !== undefined ? { stack: stack.trimEnd() } : {}),
         ...(withheld.size > 0 ? { withheldFields: [...withheld].sort() } : {}),
+        ...(endedIdle ? { sessionEndReason: 'idle' as const } : {}),
       };
     },
     /**

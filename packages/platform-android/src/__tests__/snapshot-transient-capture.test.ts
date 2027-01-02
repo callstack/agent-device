@@ -44,6 +44,10 @@ function openSettleWindow(): { settleBy: number } {
   return { settleBy: Date.now() + 60_000 };
 }
 
+function isInstallCheck(args: readonly string[]): boolean {
+  return args.join(' ').includes('pm path');
+}
+
 function isHelperVersionProbe(args: readonly string[]): boolean {
   return args.join(' ').includes('dumpsys package');
 }
@@ -70,6 +74,84 @@ test('a transient capture releases a helper session it had to start', async () =
     adbCalls.some((args) => args[0] === 'forward' && args[1] === '--remove'),
     true,
   );
+});
+
+test.each([
+  { keepHost: true, helperStarts: 1, installChecks: 1 },
+  { keepHost: false, helperStarts: 2, installChecks: 2 },
+])(
+  'a transient capture with keepHost $keepHost and the session capture after it start $helperStarts helper(s)',
+  async ({ keepHost, helperStarts, installChecks }) => {
+    const adbCalls: (readonly string[])[] = [];
+    const spawnArgs: (readonly string[])[] = [];
+    const provider = createPersistentSnapshotHelperProvider({
+      calls: adbCalls,
+      spawnArgs,
+      processes: [],
+    });
+    const session = {
+      helperAdb: provider,
+      helperArtifact,
+      helperSessionScope: 'daemon-session',
+    } as const;
+
+    await snapshotAndroid(device, {
+      ...session,
+      transient: { ...openSettleWindow(), keepHost },
+    });
+    const captured = await snapshotAndroid(device, session);
+
+    assert.equal(captured.androidSnapshot.helperSessionReused, keepHost);
+    assert.equal(spawnArgs.length, helperStarts);
+    assert.equal(adbCalls.filter(isInstallCheck).length, installChecks);
+  },
+);
+
+test('a transient capture that read no app content leaves the next capture a new helper', async () => {
+  const spawnArgs: (readonly string[])[] = [];
+  const processes: FakeAndroidProcess[] = [];
+  const provider = createPersistentSnapshotHelperProvider({
+    calls: [],
+    spawnArgs,
+    processes,
+    sessionXml: (sessionIndex) =>
+      sessionIndex === 1
+        ? androidSystemWindowOnlyXml()
+        : '<hierarchy><node text="new helper" bounds="[0,0][10,10]" /></hierarchy>',
+  });
+  const session = {
+    helperAdb: provider,
+    helperArtifact,
+    helperSessionScope: 'daemon-session',
+  } as const;
+
+  await assert.rejects(
+    snapshotAndroid(device, { ...session, transient: { ...openSettleWindow(), keepHost: true } }),
+    (error: unknown) => isUnreadableCaptureContentError(error),
+  );
+  assert.equal(processes[0]?.exitCode, 0);
+
+  const captured = await snapshotAndroid(device, session);
+  assert.equal(captured.nodes[0]?.label, 'new helper');
+  assert.equal(spawnArgs.length, 2);
+});
+
+test('a command-scoped transient capture releases its helper even with keepHost', async () => {
+  const processes: FakeAndroidProcess[] = [];
+  const provider = createPersistentSnapshotHelperProvider({
+    calls: [],
+    spawnArgs: [],
+    processes,
+  });
+
+  await snapshotAndroid(device, {
+    helperAdb: provider,
+    helperArtifact,
+    helperSessionScope: 'command',
+    transient: { ...openSettleWindow(), keepHost: true },
+  });
+
+  assert.equal(processes[0]?.exitCode, 0);
 });
 
 test('a transient capture leaves a warm daemon-session helper running', async () => {

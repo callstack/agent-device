@@ -49,6 +49,7 @@ import {
 import { STARTUP_SAMPLE_METHOD, type StartupPerfSample } from './session-startup-metrics.ts';
 import { buildOpenResult } from './session-open-surface.ts';
 import { planMetroForward } from './session-metro-forward.ts';
+import { openComposesInitialSnapshot } from './session-open-snapshot.ts';
 import { publishOpenSession, requireOpenSessionAdmission } from './session-open-state.ts';
 import {
   markDeferredInteractionOutcome,
@@ -245,6 +246,11 @@ type CompleteOpenInput = OpenCommandDetails & {
   androidLaunchIdentity?: AndroidEmulatorLaunchIdentity;
 };
 
+/** A failed attempt on its parent's device may not stop that device's host, so it keeps none. */
+function captureFollowsOpen(req: SessionOpenRequest, attempt?: BorrowedAttemptParentMarker) {
+  return !attempt && openComposesInitialSnapshot(req);
+}
+
 function replacesOpenRuntime(req: SessionOpenRequest) {
   return req.runtime !== undefined && !req.internal?.inheritedOpenRuntime;
 }
@@ -359,6 +365,7 @@ async function dispatchAndPublishOpen(
       relaunch: shouldRelaunch,
       prewarmRunnerBeforeOpen: req.flags?.maestro?.prewarmRunnerBeforeOpen === true,
       enableTestIme: shouldActivateAndroidTestIme(device, req),
+      captureFollows: captureFollowsOpen(req, borrowedAttemptParent),
       stateDir: sessionStore.resolveDaemonStateDir(),
       runtimeHints: openApplicationRuntimeHints(
         runtimeHints,

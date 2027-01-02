@@ -523,6 +523,18 @@ async function assertWebControls(context: WebSmokeContext): Promise<void> {
     1,
   );
   assert.equal(domId.json?.error?.details?.reason, 'selector_not_found');
+  await runStep(context, 'click a card without a role', [
+    'click',
+    'label="Open card"',
+    ...context.common,
+  ]);
+  await runStep(context, 'verify the card opened', [
+    'wait',
+    'text',
+    'Card opened',
+    '5000',
+    ...context.common,
+  ]);
   const ambiguous = await runStep(
     context,
     'reject ambiguous label',
@@ -890,6 +902,7 @@ function fixtureHtml(): string {
       <input type="radio" name="mode" aria-label="Night" />
       <button id=":r0:" data-testid="reply-alpha" onclick="this.textContent='Sent to Alpha'">Reply</button>
       <button id=":r1:" data-testid="reply-beta" onclick="this.textContent='Sent to Beta'">Reply</button>
+      <div style="cursor: pointer" onclick="this.textContent='Card opened'">Open card</div>
       <p id="status" role="status" aria-live="polite">Idle</p>
       <section id="notifications">
         <div role="status" data-testid="toast">Saved</div>
