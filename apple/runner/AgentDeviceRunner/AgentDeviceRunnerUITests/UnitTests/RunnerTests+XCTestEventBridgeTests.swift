@@ -78,6 +78,29 @@ private final class FramelessWindowFixture: NSObject {
   @objc let exists: Bool = true
 }
 
+/// Minimal `CADisplay` stand-in exposing the three selectors `RunnerSelectSoleInteractiveScreen`
+/// inspects (`displayId`, `displayType`, `isCloning`).
+private final class DisplayInventoryFixture: NSObject {
+  @objc let displayId: UInt32
+  @objc let displayType: Int
+  @objc let isCloning: Bool
+  init(displayId: UInt32, displayType: Int, isCloning: Bool) {
+    self.displayId = displayId
+    self.displayType = displayType
+    self.isCloning = isCloning
+  }
+}
+
+/// `CADisplay` stand-in missing `isCloning` so missing private selectors fail closed.
+private final class PartialDisplayInventoryFixture: NSObject {
+  @objc let displayId: UInt32
+  @objc let displayType: Int
+  init(displayId: UInt32, displayType: Int) {
+    self.displayId = displayId
+    self.displayType = displayType
+  }
+}
+
 extension RunnerTests {
   func testSynthesizedDisplayRoutesByTheResolvedWindow() {
     let window = DisplayWindowFixture(frame: CGRect(x: 0, y: 0, width: 951, height: 669), displayID: 3)
@@ -484,5 +507,145 @@ extension RunnerTests {
     XCTAssertEqual(walk.failure, .none)
     XCTAssertTrue(walk.screen === home.screen)
   }
+
+  func testSoleInteractiveScreenIgnoresActiveMirrorInEitherOrder() {
+    let builtIn = DisplayScreenFixture(1)
+    let mirror = DisplayScreenFixture(2)
+    let displays: [NSObject] = [
+      DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
+      DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: true),
+    ]
+    XCTAssertTrue(
+      (RunnerSelectSoleInteractiveScreen([builtIn, mirror], displays) as AnyObject?) === builtIn
+    )
+    XCTAssertTrue(
+      (RunnerSelectSoleInteractiveScreen([mirror, builtIn], displays) as AnyObject?) === builtIn
+    )
+  }
+
+  func testSoleInteractiveScreenRefusesFoldableExternalAndUnreadableInventory() {
+    let builtIn = DisplayScreenFixture(1)
+    let second = DisplayScreenFixture(2)
+    let inner = DisplayScreenFixture(3)
+
+    let foldableDisplays: [NSObject] = [
+      DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
+      DisplayInventoryFixture(displayId: 3, displayType: 0, isCloning: false),
+    ]
+    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, inner], foldableDisplays))
+
+    let extendedDisplays: [NSObject] = [
+      DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
+      DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: false),
+    ]
+    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, second], extendedDisplays))
+
+    XCTAssertNil(RunnerSelectSoleInteractiveScreen([builtIn, second], nil))
+    XCTAssertNil(
+      RunnerSelectSoleInteractiveScreen(
+        [builtIn, second],
+        [
+          DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
+          PartialDisplayInventoryFixture(displayId: 2, displayType: 1),
+        ]
+      )
+    )
+  }
+
+  #if os(iOS)
+  private final class MeasurableDisplayScreenFixture: NSObject {
+    private let screenDisplayID: UInt
+    private let screenBounds: CGRect
+    private let screenScale: CGFloat
+    init(displayID: UInt, widthPx: CGFloat, heightPx: CGFloat, scale: CGFloat) {
+      self.screenDisplayID = displayID
+      self.screenBounds = CGRect(x: 0, y: 0, width: widthPx, height: heightPx)
+      self.screenScale = scale
+    }
+    override func value(forKey key: String) -> Any? {
+      switch key {
+      case "displayID": return NSNumber(value: screenDisplayID)
+      case "bounds": return NSValue(cgRect: screenBounds)
+      case "scale": return NSNumber(value: Double(screenScale))
+      default: return super.value(forKey: key)
+      }
+    }
+  }
+
+  /// Exercises the live `XCUIScreen.screens` + `CADisplay.displays` seam through
+  /// `RunnerHasSoleInteractiveScreen`, `RunnerSoleScreenMeasurement`, and `RunnerResolveSoleScreen`.
+  @MainActor
+  func testLiveSoleScreenMeasurementAndResolutionIgnoreMirrorDisplayAndRefuseExtendedDisplay() throws {
+    let mainScreen = MeasurableDisplayScreenFixture(displayID: 1, widthPx: 1125, heightPx: 2436, scale: 3)
+    let mirrorScreen = DisplayScreenFixture(2)
+
+    let restoreScreens = try Self.replaceClassMethodArray(
+      on: XCUIScreen.self,
+      selector: NSSelectorFromString("screens"),
+      returning: [mainScreen, mirrorScreen]
+    )
+    defer { restoreScreens() }
+
+    let displayClass: AnyClass = try XCTUnwrap(NSClassFromString("CADisplay"))
+    let mirrorDisplays: [NSObject] = [
+      DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
+      DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: true),
+    ]
+    let restoreMirrorDisplays = try Self.replaceClassMethodArray(
+      on: displayClass,
+      selector: NSSelectorFromString("displays"),
+      returning: mirrorDisplays
+    )
+    do {
+      defer { restoreMirrorDisplays() }
+      XCTAssertTrue(RunnerHasSoleInteractiveScreen())
+      let measured = RunnerSoleScreenMeasurement()
+      XCTAssertEqual(measured.points, CGSize(width: 375, height: 812))
+      XCTAssertEqual(measured.scale, 3)
+      if UIDevice.current.userInterfaceIdiom == .phone {
+        var resolvedScreen: AnyObject?
+        var resolvedDisplayID: UInt = 0
+        XCTAssertNil(RunnerResolveSoleScreen(springboard, &resolvedScreen, &resolvedDisplayID))
+        XCTAssertTrue(resolvedScreen === mainScreen)
+        XCTAssertEqual(resolvedDisplayID, 1)
+      }
+    }
+
+    let extendedDisplays: [NSObject] = [
+      DisplayInventoryFixture(displayId: 1, displayType: 0, isCloning: false),
+      DisplayInventoryFixture(displayId: 2, displayType: 1, isCloning: false),
+    ]
+    let restoreExtendedDisplays = try Self.replaceClassMethodArray(
+      on: displayClass,
+      selector: NSSelectorFromString("displays"),
+      returning: extendedDisplays
+    )
+    defer { restoreExtendedDisplays() }
+    XCTAssertFalse(RunnerHasSoleInteractiveScreen())
+    let unresolved = RunnerSoleScreenMeasurement()
+    XCTAssertEqual(unresolved.points, .zero)
+    var refusedScreen: AnyObject? = NSObject()
+    var refusedDisplayID: UInt = 99
+    XCTAssertNotNil(RunnerResolveSoleScreen(springboard, &refusedScreen, &refusedDisplayID))
+    XCTAssertNil(refusedScreen)
+    XCTAssertEqual(refusedDisplayID, 99)
+  }
+
+  private static func replaceClassMethodArray(
+    on targetClass: AnyClass,
+    selector: Selector,
+    returning values: [NSObject]
+  ) throws -> () -> Void {
+    let target = try XCTUnwrap(class_getClassMethod(targetClass, selector))
+    let original = method_getImplementation(target)
+    let block: @convention(block) (AnyObject) -> NSArray = { _ in values as NSArray }
+    let replacement = imp_implementationWithBlock(block)
+    method_setImplementation(target, replacement)
+    return {
+      method_setImplementation(target, original)
+      imp_removeBlock(replacement)
+    }
+  }
+  #endif
 }
 #endif

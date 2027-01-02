@@ -9,19 +9,11 @@
 // The display UUID that a touchscreen HID service names for `displayID`, the XCTest display ID.
 // A simulator runtime that gives its displays no UUID answers nil, and so do its touchscreens.
 static NSString * _Nullable RunnerDisplayUUID(NSUInteger displayID) {
-  Class displayClass = NSClassFromString(@"CADisplay");
-  SEL displaysSelector = NSSelectorFromString(@"displays");
-  SEL displayIdSelector = NSSelectorFromString(@"displayId");
   SEL uniqueIdSelector = NSSelectorFromString(@"uniqueId");
-  if (displayClass == Nil || ![displayClass respondsToSelector:displaysSelector]) return nil;
-  NSArray *displays = ((id (*)(id, SEL))objc_msgSend)(displayClass, displaysSelector);
-  for (id display in displays) {
-    if (![display respondsToSelector:displayIdSelector] || ![display respondsToSelector:uniqueIdSelector]) continue;
-    if (((unsigned int (*)(id, SEL))objc_msgSend)(display, displayIdSelector) != displayID) continue;
-    id uniqueId = ((id (*)(id, SEL))objc_msgSend)(display, uniqueIdSelector);
-    return [uniqueId isKindOfClass:[NSString class]] ? uniqueId : nil;
-  }
-  return nil;
+  id display = RunnerFindCADisplayByID(RunnerCADisplays(), displayID);
+  if (display == nil || ![display respondsToSelector:uniqueIdSelector]) return nil;
+  id uniqueId = ((id (*)(id, SEL))objc_msgSend)(display, uniqueIdSelector);
+  return [uniqueId isKindOfClass:[NSString class]] ? uniqueId : nil;
 }
 
 static NSString * _Nullable RunnerResolveTouchscreenSender(

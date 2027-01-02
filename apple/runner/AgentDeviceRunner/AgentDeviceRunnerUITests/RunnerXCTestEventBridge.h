@@ -107,10 +107,28 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveWindowScreen(
 FOUNDATION_EXPORT CGSize RunnerScreenPortraitSize(id _Nullable screen);
 #endif
 
+// Returns `CADisplay.displays` when the runtime exposes it, or nil.
+FOUNDATION_EXPORT NSArray * _Nullable RunnerCADisplays(void);
+
+// Returns the unique `CADisplay` matching `displayID` in `displays`, or nil when absent or duplicated.
+FOUNDATION_EXPORT id _Nullable RunnerFindCADisplayByID(
+  NSArray *_Nullable displays,
+  NSUInteger displayID
+);
+
+// Selects the sole independent screen from `screens`, ignoring non-integrated displays
+// (`displayType != 0`) actively cloning another display (`isCloning == YES`). A single-entry
+// `screens` returns directly; foldables, non-cloning external displays, or unreadable `CADisplay`
+// state return nil.
+FOUNDATION_EXPORT id _Nullable RunnerSelectSoleInteractiveScreen(
+  NSArray *screens,
+  NSArray *_Nullable displays
+);
+
 // Resolves the device's only screen and its `displayID` under the sole-screen rule that synthesis
-// and capture share: an iPhone with one screen always, an iPad only while the AXRuntime probe
-// proves the app fills that screen. Returns nil on success; on refusal it returns a message,
-// empties `screen`, and leaves `displayID` untouched.
+// and capture share: an iPhone with one interactive screen always, an iPad only while the
+// AXRuntime probe proves the app fills that screen. Returns nil on success; on refusal it returns
+// a message, empties `screen`, and leaves `displayID` untouched.
 FOUNDATION_EXPORT NSString * _Nullable RunnerResolveSoleScreen(
   id application,
   id _Nullable *screen,
@@ -119,7 +137,7 @@ FOUNDATION_EXPORT NSString * _Nullable RunnerResolveSoleScreen(
 
 // The sole XCTest display's pixel bounds divided by its scale, in points. Neither the runner's
 // compatibility-mode `UIScreen` nor the system application's possibly empty AX frame supplies
-// this measurement. Any failed read or a screen count other than one answers `points = CGSizeZero`.
+// this measurement. Any failed read or multiple non-mirroring screens answer `points = CGSizeZero`.
 #if TARGET_OS_IOS
 typedef struct {
   CGRect bounds;
@@ -127,6 +145,7 @@ typedef struct {
   CGSize points;
 } RunnerScreenMeasurement;
 
+FOUNDATION_EXPORT BOOL RunnerHasSoleInteractiveScreen(void);
 FOUNDATION_EXPORT RunnerScreenMeasurement RunnerSoleScreenMeasurement(void);
 #endif
 

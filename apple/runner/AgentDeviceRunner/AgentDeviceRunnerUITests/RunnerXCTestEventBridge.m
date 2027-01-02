@@ -6,10 +6,10 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <XCTest/XCTest.h>
 #import <math.h>
+#import <objc/message.h>
 #if TARGET_OS_IOS
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
-#import <objc/message.h>
 #import <objc/runtime.h>
 #endif
 
@@ -399,6 +399,82 @@ CGRect RunnerFullScreenProofFrame(
   return soleScreen;
 }
 
+static const long RunnerBuiltInDisplayType = 0;
+
+static BOOL RunnerReadScreenDisplayID(
+  id screen,
+  NSUInteger *displayID,
+  NSString *_Nullable *_Nullable exceptionOut
+) {
+  __block NSUInteger readID = 0;
+  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
+    NSNumber *identifier = [screen valueForKey:@"displayID"];
+    if ([identifier isKindOfClass:NSNumber.class]) {
+      readID = identifier.unsignedIntegerValue;
+    }
+  }];
+  if (exceptionOut != NULL) *exceptionOut = exception;
+  if (exception != nil || readID == 0) return NO;
+  *displayID = readID;
+  return YES;
+}
+
+NSArray * _Nullable RunnerCADisplays(void) {
+  Class displayClass = NSClassFromString(@"CADisplay");
+  SEL displaysSelector = NSSelectorFromString(@"displays");
+  if (displayClass == Nil || ![displayClass respondsToSelector:displaysSelector]) {
+    return nil;
+  }
+  id result = ((id (*)(id, SEL))objc_msgSend)(displayClass, displaysSelector);
+  return [result isKindOfClass:NSArray.class] ? result : nil;
+}
+
+id _Nullable RunnerFindCADisplayByID(
+  NSArray *_Nullable displays,
+  NSUInteger displayID
+) {
+  if (displays.count == 0) return nil;
+  SEL displayIdSelector = NSSelectorFromString(@"displayId");
+  id matched = nil;
+  for (id display in displays) {
+    if (![display respondsToSelector:displayIdSelector]) continue;
+    if (((unsigned int (*)(id, SEL))objc_msgSend)(display, displayIdSelector) != displayID) continue;
+    if (matched != nil) return nil;
+    matched = display;
+  }
+  return matched;
+}
+
+id _Nullable RunnerSelectSoleInteractiveScreen(
+  NSArray *screens,
+  NSArray *_Nullable displays
+) {
+  if (screens.count == 0) return nil;
+  if (screens.count == 1) return screens.firstObject;
+  if (displays.count == 0) return nil;
+  SEL displayTypeSelector = NSSelectorFromString(@"displayType");
+  SEL cloningSelector = NSSelectorFromString(@"isCloning");
+  id soleScreen = nil;
+  for (id screen in screens) {
+    NSNumber *identifier = [screen valueForKey:@"displayID"];
+    if (![identifier isKindOfClass:NSNumber.class] || identifier.unsignedIntegerValue == 0) return nil;
+    id display = RunnerFindCADisplayByID(displays, identifier.unsignedIntegerValue);
+    if (display == nil ||
+        ![display respondsToSelector:displayTypeSelector] ||
+        ![display respondsToSelector:cloningSelector]) {
+      return nil;
+    }
+    long displayType = ((long (*)(id, SEL))objc_msgSend)(display, displayTypeSelector);
+    if (displayType == RunnerBuiltInDisplayType) {
+      if (soleScreen != nil) return nil;
+      soleScreen = screen;
+      continue;
+    }
+    if (!((BOOL (*)(id, SEL))objc_msgSend)(display, cloningSelector)) return nil;
+  }
+  return soleScreen;
+}
+
 #if TARGET_OS_IOS
 
 // The private AXElement class the shared protocol describes comes from AXRuntime; the bridge guest
@@ -458,20 +534,40 @@ static RunnerScreenMeasurement RunnerMeasureScreen(id screen, NSString *stage) {
   return (RunnerScreenMeasurement){ .bounds = bounds, .scale = scale, .points = points };
 }
 
-RunnerScreenMeasurement RunnerSoleScreenMeasurement(void) {
+static id _Nullable RunnerLiveSoleInteractiveScreen(
+  NSUInteger *_Nullable observedScreenCount,
+  NSString *_Nullable *_Nullable exceptionOut
+) {
   __block NSUInteger screenCount = 0;
-  __block XCUIScreen *soleScreen = nil;
+  __block id soleScreen = nil;
   NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
     NSArray<XCUIScreen *> *screens = XCUIScreen.screens;
     screenCount = screens.count;
-    if (screenCount != 1) return;
-    soleScreen = screens.firstObject;
+    if (screenCount == 0) return;
+    if (screenCount == 1) {
+      soleScreen = screens.firstObject;
+      return;
+    }
+    soleScreen = RunnerSelectSoleInteractiveScreen(screens, RunnerCADisplays());
   }];
-  if (exception != nil || screenCount != 1 || soleScreen == nil) {
+  if (observedScreenCount != NULL) *observedScreenCount = screenCount;
+  if (exceptionOut != NULL) *exceptionOut = exception;
+  return exception == nil ? soleScreen : nil;
+}
+
+BOOL RunnerHasSoleInteractiveScreen(void) {
+  return RunnerLiveSoleInteractiveScreen(NULL, NULL) != nil;
+}
+
+RunnerScreenMeasurement RunnerSoleScreenMeasurement(void) {
+  NSUInteger screenCount = 0;
+  NSString *exception = nil;
+  id soleScreen = RunnerLiveSoleInteractiveScreen(&screenCount, &exception);
+  if (soleScreen == nil) {
     NSLog(
       @"AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=sole-screen-size screens=%lu raised=%@",
       (unsigned long)screenCount,
-      exception != nil ? @"yes" : @"no"
+      exception != nil ? exception : @"no"
     );
     return (RunnerScreenMeasurement){ .bounds = CGRectNull, .scale = 0, .points = CGSizeZero };
   }
@@ -557,20 +653,13 @@ NSString * _Nullable RunnerResolveSoleScreen(
 ) {
   *screen = nil;
 #if TARGET_OS_IOS
-  __block NSUInteger screenCount = 0;
-  __block NSUInteger readDisplayID = 0;
-  __block XCUIScreen *soleScreen = nil;
-  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
-    NSArray<XCUIScreen *> *screens = XCUIScreen.screens;
-    screenCount = screens.count;
-    if (screenCount != 1) return;
-    NSNumber *identifier = [screens.firstObject valueForKey:@"displayID"];
-    if ([identifier isKindOfClass:NSNumber.class]) {
-      readDisplayID = identifier.unsignedIntegerValue;
-      soleScreen = screens.firstObject;
-    }
-  }];
-  if (exception != nil || screenCount != 1 || readDisplayID == 0) {
+  NSUInteger screenCount = 0;
+  NSString *exception = nil;
+  id soleScreen = RunnerLiveSoleInteractiveScreen(&screenCount, &exception);
+  NSUInteger readDisplayID = 0;
+  BOOL hasDisplayID = soleScreen != nil &&
+    RunnerReadScreenDisplayID(soleScreen, &readDisplayID, &exception);
+  if (!hasDisplayID) {
     NSLog(
       @"AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=sole-screen screens=%lu raised=%@",
       (unsigned long)screenCount,

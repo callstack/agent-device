@@ -550,7 +550,7 @@ extension RunnerTests {
   @MainActor
   func digitizerGeometry(app: XCUIApplication, surface: SurfaceGeometry) -> SurfaceGeometry? {
     if surface.panelNativeSize != nil { return surface }
-    guard XCUIScreen.screens.count == 1 else { return surface }
+    guard RunnerHasSoleInteractiveScreen() else { return surface }
     switch surface.orientation {
     case RunnerInterfaceOrientation.landscapeLeft, RunnerInterfaceOrientation.landscapeRight,
       RunnerInterfaceOrientation.portraitUpsideDown:
@@ -604,7 +604,6 @@ extension RunnerTests {
   @MainActor
   func fallbackDisplayPortraitSize(for geometry: SurfaceGeometry) -> CGSize? {
     guard geometry.panelNativeSize == nil,
-      XCUIScreen.screens.count == 1,
       mainOwned.soleDisplayPortraitSize != nil
     else { return nil }
     let size = geometry.windowOnScreen.rect.size
@@ -835,7 +834,7 @@ extension RunnerTests {
     y: Double,
     interfaceOrientation: Int
   ) -> CGPoint? {
-    guard XCUIScreen.screens.count == 1, soleScreenRouteAdmits(app) else { return nil }
+    guard soleScreenRouteAdmits(app) else { return nil }
     let unrotated = interfaceOrientation == RunnerInterfaceOrientation.portrait
     NSLog(
       "AGENT_DEVICE_RUNNER_APP_SCREEN_UNRESOLVED stage=rotation-basis basis=%@ window=none",
