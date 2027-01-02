@@ -1,3 +1,4 @@
+import type { TextPlan } from './text.ts';
 import { GESTURE_MAX_CONTACTS } from '@agent-device/contracts/gesture-plan-types';
 import type { Point } from '@agent-device/kernel/snapshot';
 import { runCmdBackground } from '@agent-device/host-kit/command';
@@ -14,6 +15,16 @@ import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-di
 import { buildSimulatorInput } from './build.ts';
 
 const INPUT_REASONS = {
+  // The simulator could not verify the focused field and selection before typing.
+  typing: { reason: 'typing-unproven' },
+  // A selection or edit may have reached the field. Check the field before trying again.
+  edit: { reason: 'edit-unconfirmed' },
+  // The simulator could not verify the focused field before sending the key.
+  key: { reason: 'keyboard_press_unavailable' },
+  // AX could not distinguish a placeholder from a real value.
+  ambiguousClear: { reason: 'clear-placeholder-ambiguous' },
+  // A secure edit failed. Do not copy any helper diagnostics into the error.
+  secure: { reason: 'secure-edit-failed' },
   // The contact requires a local simulator.
   notLocal: { reason: 'simulator-contact-not-local' },
   // The input helper did not return a valid delivery report.
@@ -48,7 +59,7 @@ export type SimulatorContact = InputTarget &
   }>;
 
 /** What the helper proved. Anything but `none` may have acted on the app. */
-type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete';
+type Delivery = 'none' | 'cancelled' | 'unconfirmed' | 'complete' | 'sent';
 type Report = Readonly<{
   ok: boolean;
   delivery: Delivery;
@@ -56,7 +67,7 @@ type Report = Readonly<{
   message?: string;
 }>;
 
-const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete'];
+const DELIVERIES: readonly unknown[] = ['none', 'cancelled', 'unconfirmed', 'complete', 'sent'];
 const MAX_POINTS = 2_000;
 export const MAX_CONTACT_DURATION_MS = 10_000;
 // RunnerSwipePointerPath adds travel to the requested hold before interpolating the endpoints.
@@ -90,10 +101,31 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
+export async function sendSimulatorEdit(
+  target: InputTarget & Required<Pick<InputTarget, 'beforeDispatch'>>,
+  plan: TextPlan,
+): Promise<void> {
+  if (!validTarget(target))
+    throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
+  const secure = 'fill' in plan && plan.fill.secure;
+  // Secure and paced edits confirm every character on the guest.
+  const durationMs =
+    'text' in plan && (secure || plan.delayMs) ? plan.text.length * (1000 + plan.delayMs) : 0;
+  await sendPlan(
+    target,
+    JSON.stringify({ ...plan, expectedPid: target.expectedPid }),
+    durationMs,
+    'text' in plan ? 'complete' : 'sent',
+    { secure },
+  );
+}
+
 async function sendPlan(
   contact: SupervisorTarget,
   plan: string,
   durationMs: number,
+  expected: Delivery = 'complete',
+  edit?: { secure: boolean },
 ): Promise<Report> {
   const { signal } = contact;
   if (hasScopedAppleToolProvider()) {
@@ -114,13 +146,32 @@ async function sendPlan(
   } catch (error) {
     throw error instanceof AppError ? notSent(error) : error;
   }
-  const report = await runHelper(contact, { binary, toolchain, plan, durationMs });
+  const report = await runHelper(contact, { binary, toolchain, plan, durationMs, field: !!edit });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
-  if (report.ok && report.delivery === 'complete') return report;
-  throw failureOf(
+  if (report.ok && report.delivery === expected) return report;
+  throw deliveryError(report, edit?.secure ?? false);
+}
+
+function deliveryError(report: Report, secure: boolean): AppError {
+  if (secure && report.delivery === 'none' && report.reason === INPUT_REASONS.ambiguousClear.reason)
+    return notSent(
+      new AppError(
+        'COMMAND_FAILED',
+        'Cannot distinguish an empty field from text matching its placeholder.',
+        {
+          reason: INPUT_REASONS.ambiguousClear.reason,
+          retriable: false,
+          delivery: 'none',
+        },
+      ),
+    );
+  const message = secure ? 'Secure text input failed.' : report.message;
+  return failureOf(
     report,
-    new AppError('COMMAND_FAILED', report.message ?? 'the simulator input failed', {
-      reason: report.reason ?? INPUT_REASONS.noReport.reason,
+    new AppError('COMMAND_FAILED', message ?? 'the simulator input failed', {
+      reason: secure
+        ? INPUT_REASONS.secure.reason
+        : (report.reason ?? INPUT_REASONS.noReport.reason),
       delivery: report.delivery,
       retriable: false,
     }),
@@ -237,6 +288,7 @@ async function untilAborted<T>(work: Promise<T>, signal: AbortSignal | undefined
 }
 
 type Helper = Readonly<{
+  field?: boolean;
   binary: string;
   toolchain: DisplayToolchain;
   plan: string;
@@ -385,7 +437,7 @@ function reusableReply(report: Report, scope?: AbortSignal, signal?: AbortSignal
   return !!(
     scope &&
     report.ok &&
-    (report.delivery === 'complete' || report.delivery === 'none') &&
+    (report.delivery === 'complete' || report.delivery === 'none' || report.delivery === 'sent') &&
     !scope.aborted &&
     !signal?.aborted
   );
@@ -439,7 +491,9 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   scope?.addEventListener('abort', stop, { once: true });
   try {
     if (contact.beforeDispatch) {
-      child.stdin?.write('{"prepare":true,"receiver":true}\n');
+      child.stdin?.write(
+        helper.field ? '{"prepare":true,"field":true}\n' : '{"prepare":true,"receiver":true}\n',
+      );
       await supervisor.waitForReply(line);
       const ack = readReport(output);
       if (!ack.ok || ack.delivery !== 'none') {

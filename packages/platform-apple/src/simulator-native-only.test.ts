@@ -96,10 +96,8 @@ test('operations that need the runner are refused at admission and left unbound'
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
     'querySelector',
-    'typeText',
     'readTextAtPoint',
     'readAlert',
-    'keyboardStatus',
     'home',
     'writeClipboard',
     'accessibilityAudit',
@@ -116,6 +114,13 @@ test('operations that need the runner are refused at admission and left unbound'
   for (const served of [
     'tapPoint',
     'readTouchReceiver',
+    'typeText',
+    'fillPoint',
+    'focusPoint',
+    'keyboardPress',
+    'keyboardDismiss',
+    'keyboardEnter',
+    'keyboardStatus',
     'scrollDirection',
     'gestureViewport',
     'performMultiTouchGesturePlan',
@@ -208,6 +213,13 @@ test('iPad stays read-only even when the iPhone can press', async () => {
   for (const key of [
     'tapPoint',
     'readTouchReceiver',
+    'typeText',
+    'fillPoint',
+    'focusPoint',
+    'keyboardPress',
+    'keyboardDismiss',
+    'keyboardEnter',
+    'keyboardStatus',
     'scrollDirection',
     'gestureViewport',
     'performMultiTouchGesturePlan',

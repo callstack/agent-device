@@ -107,6 +107,12 @@ static int elementPid(id element) {
   return [element respondsToSelector:name] ? ((int (*)(id, SEL))objc_msgSend)(element, name) : 0;
 }
 
+static id frontApp(int *pid) {
+  id app = ask(NSClassFromString(@"AXElement"), "primaryApp");
+  *pid = elementPid(app);
+  return app;
+}
+
 static BOOL supportsLegacyTouch(NSOperatingSystemVersion version) {
   return version.majorVersion == 26 && (version.minorVersion == 2 || version.minorVersion == 5);
 }
@@ -593,6 +599,8 @@ static BOOL screenSize(CGSize *screen) {
   return screen->width > 0 && screen->height > 0 && isfinite(screen->width) && isfinite(screen->height);
 }
 
+#include "TextInput.h"
+
 static NSData *reportLine(Outcome outcome) {
   NSMutableDictionary *report = [@{
     @"ok": outcome.failure.reason ? @NO : @YES, @"delivery": outcome.delivery,
@@ -727,12 +735,20 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
   const double deadline = worker->receiverDeadline;
   worker->receiverDeadline = 0;
+  if ([plan isEqual:@{@"prepare": @YES, @"field": @YES}]) {
+    // The supervisor edits fields itself. Open its AX connection before the host
+    // starts checking the receiver, without retaining any foreground evidence.
+    @autoreleasepool { (void)ask(NSClassFromString(@"AXElement"), "primaryApp"); }
+    *ready = YES;
+    worker->receiverDeadline = nowMs() + kFrontReadLimitMs;
+    return reportLine(outcome);
+  }
   BOOL receiver = [plan isEqual:@{@"prepare": @YES, @"receiver": @YES}];
   if (receiver || [plan isEqual:@{@"prepare": @YES}]) {
     if (!worker->pid) worker->pid = spawnSender(&worker->link);
     *ready = worker->pid > 0;
     // The host reads the receiver only after this acknowledgement. Both processes share uptime.
-    if (*ready && receiver) worker->receiverDeadline = nowMs() + 100;
+    if (*ready && receiver) worker->receiverDeadline = nowMs() + kFrontReadLimitMs;
     if (!*ready) outcome.failure = fail(@"unavailable", @"touch sender did not start");
     return reportLine(outcome);
   }
@@ -741,6 +757,18 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   NSString *refusal = displayRefusal(display, ask(displays, "displays"));
   if (refusal) {
     outcome.failure = fail(@"unavailable", refusal);
+    return reportLine(outcome);
+  }
+  if ([plan isKindOfClass:NSDictionary.class] && (plan[@"text"] || plan[@"field"])) {
+    if (!copyAttribute) {
+      outcome.failure = fail(@"unavailable", @"text input requires the accessibility runtime");
+      return reportLine(outcome);
+    }
+    if (deadline > nowMs())
+      outcome = plan[@"field"] ? sendFieldKey(plan, deadline) : sendFieldText(plan, deadline);
+    if ([outcome.delivery isEqual:@"none"] && nowMs() >= deadline)
+      outcome.failure = fail(@"receiver-expired", @"the field check expired; nothing was sent");
+    *ready = !outcome.failure.reason;
     return reportLine(outcome);
   }
   // Pin the turn before both processes build their cancellation frames.
