@@ -1247,6 +1247,7 @@ These reasons can come from more than one command.
 | `limrun_download_too_large` | The download body is larger than the byte budget, so the transfer stopped. |
 | `limrun_download_endpoint_blocked` | An authenticated download requires HTTPS on the instance origin. |
 | `limrun_instance_command_failed` | The instance refused or could not answer the command; its text, with this session's credential removed, is the message. |
+| `limrun_proxy_failed` | The connection to the instance failed at the proxy: its setting is not valid, or its answer was not. |
 | `limrun_file_response_invalid` | The instance returned an unreadable JSON reply for a simulator file operation. |
 | `limrun_perf_system_app_not_sampled` | The instance samples only apps you installed, so an iOS system app such as Settings has no figure. |
 | `limrun_perf_app_not_running` | The app has no process on the instance, so there is nothing to sample. |
@@ -1263,7 +1264,7 @@ These reasons can come from more than one command.
 | --- | --- |
 | `limrun_adb_tunnel_cleaned_up` | The ADB tunnel of this lease was already cleaned up, so nothing can be typed over it. |
 | `limrun_instance_unreachable` | The instance stopped answering, so its app state cannot be read. |
-| `limrun_attach_unanswered` | An existing Android instance did not answer in time, most likely because it was stopped. |
+| `limrun_attach_unanswered` | An existing Android instance refused or did not answer a new connection, most likely because it was stopped. |
 | `limrun_egress_empty_entry` | The --provider-egress-hosts list has an empty entry, such as a doubled or trailing comma. |
 | `limrun_egress_too_many_domains` | The --provider-egress-hosts list names more than 64 domains, the destination tunnel's limit. |
 | `limrun_egress_with_capture` | Egress routing and network capture were both asked for; an instance has one destination tunnel. |
