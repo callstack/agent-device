@@ -250,3 +250,51 @@ test('on Linux an unheld pan still goes to the plan tier and binds; a held pan i
   }
   expect(bindDevice).not.toHaveBeenCalled();
 });
+
+test.each([
+  'left-edge',
+  'right-edge',
+  'split-view-left',
+  'split-view-right',
+  'split-view-exit',
+] as const)('a refused %s preset does not bind the ordinary gesture executor', async (preset) => {
+  const device = {
+    platform: 'apple',
+    appleOs: 'ios',
+    id: 'phone',
+    name: 'iPhone',
+    kind: 'simulator',
+    target: 'mobile',
+  } as const;
+  const base = createUnavailableRuntimeFactsForTest(device, localRuntimeOwner(device.platform));
+  const bindDevice = vi.fn(async () => {
+    throw new Error('unexpected gesture binding');
+  });
+  const result = await resolveBoundGestureRuntime({
+    device,
+    input: { intent: 'fling', preset },
+    inspectFacts: async () => ({
+      ...base,
+      operations: {
+        ...base.operations,
+        captureSnapshot: { available: true },
+        performGesturePlan: {
+          available: true,
+          subjects: { left: { available: true }, right: { available: true } },
+          unlisted: {
+            available: false,
+            reason: 'unsupported-device-backend',
+            hint: 'Requires XCTest',
+          },
+        },
+      },
+    }),
+    bindDevice,
+    platformServices: daemonPlatformServicesFixture(),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    response: { error: { code: 'UNSUPPORTED_OPERATION', hint: 'Requires XCTest' } },
+  });
+  expect(bindDevice).not.toHaveBeenCalled();
+});

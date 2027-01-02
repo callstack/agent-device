@@ -101,14 +101,22 @@ export function applyNativeOnlyOperationFacts<T extends Record<string, RuntimeOp
   if (!isNativeOnlyIosSimulator(device)) return operations;
   const nativeInput = supportsNativeInput(device);
   return Object.fromEntries(
-    Object.entries(operations).map(([operation, fact]) => [
-      operation,
-      fact.available &&
-      appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner' &&
-      !(nativeInput && PHONE_INPUT.has(operation as RuntimeOperationName))
-        ? RUNNER_OPERATION_REFUSED
-        : fact,
-    ]),
+    Object.entries(operations).map(([operation, fact]) => {
+      if (nativeInput && operation === 'performGesturePlan' && fact.available) {
+        return [
+          operation,
+          { ...fact, subjects: { left: fact, right: fact }, unlisted: RUNNER_OPERATION_REFUSED },
+        ];
+      }
+      return [
+        operation,
+        fact.available &&
+        appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner' &&
+        !(nativeInput && PHONE_INPUT.has(operation as RuntimeOperationName))
+          ? RUNNER_OPERATION_REFUSED
+          : fact,
+      ];
+    }),
   ) as T;
 }
 

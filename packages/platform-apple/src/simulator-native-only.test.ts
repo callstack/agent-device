@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
+import { runtimeSubjectFact } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import { AppError } from '@agent-device/kernel/errors';
@@ -130,7 +131,27 @@ test('operations that need the runner are refused at admission and left unbound'
   }
 });
 
-test('every gesture tier refuses an unbound app through the native owner check', async () => {
+test('native gesture admission allows in-app presets and refuses system gestures', async () => {
+  const { facts } = await bindRuntime(ios);
+  const plan = facts.operations.performGesturePlan;
+  for (const preset of ['left', 'right'])
+    expect(runtimeSubjectFact(plan, preset).available).toBe(true);
+  for (const preset of [
+    'left-edge',
+    'right-edge',
+    'split-view-left',
+    'split-view-right',
+    'split-view-exit',
+  ]) {
+    expect(runtimeSubjectFact(plan, preset)).toMatchObject({
+      available: false,
+      reason: 'unsupported-device-backend',
+      hint: expect.stringContaining(FLAG),
+    });
+  }
+});
+
+test('every native gesture tier rejects a missing session app before capture', async () => {
   const { operations } = await bindRuntime(ios);
   const refusal = { details: { reason: 'simulator_gesture_unproven', dispatched: 'no' } };
   await expect(operations.gestureViewport!({})).rejects.toMatchObject(refusal);
@@ -171,6 +192,9 @@ test('the default mode and a physical iPhone keep the runner operations', async 
   expect(physical.facts.operations.tapPoint).toEqual({ available: true });
   setMode(undefined);
   const local = await bindRuntime(ios);
+  expect(runtimeSubjectFact(local.facts.operations.performGesturePlan, 'left-edge').available).toBe(
+    true,
+  );
   expect(local.facts.operations.tapPoint).toEqual({ available: true });
   expect(local.operations.tapPoint).toBeTypeOf('function');
 });

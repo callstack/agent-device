@@ -310,6 +310,21 @@ test('multi-touch dispatches a single synchronized plan after a fresh owner read
   expect(delivered).toHaveBeenCalledOnce();
 });
 
+test('a named app must own the screen before the sender starts', async () => {
+  const b = setup({ ...keyboardHidden, foregroundOwnerApp: { bundleId: 'other' } });
+  await expect(b.gestureViewport({ options })).rejects.toMatchObject(gestureRefused);
+  await expect(b.performGesturePlan({ options, plan: fingers })).rejects.toMatchObject(
+    gestureRefused,
+  );
+  expect(b.captureForegroundOwner).toHaveBeenCalledTimes(2);
+  expect(b.captureForegroundOwner).toHaveBeenCalledWith(
+    ios,
+    { options: { appBundleId, raw: true } },
+    expect.any(AbortSignal),
+  );
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
 test('rejects a changed foreground, process generation, viewport or keyboard after preparing the sender', async () => {
   for (const change of [
     (s: SnapshotResult) => ({ ...s, foregroundOwnerApp: { bundleId: 'other' } }),
@@ -325,6 +340,13 @@ test('rejects a changed foreground, process generation, viewport or keyboard aft
       comparisonIdentity: { ...s.comparisonIdentity!, lineage: { generation: 'app-2' } },
     }),
     (s: SnapshotResult) => ({ ...s, keyboard: undefined }),
+    ...[{ x: 1 }, { y: 1 }].map((offset) => (s: SnapshotResult) => ({
+      ...s,
+      nodes: attachSnapshotViewportEvidence([node], {
+        kind: 'reported',
+        rect: { ...viewport, ...offset },
+      }),
+    })),
     (s: SnapshotResult) => ({
       ...s,
       nodes: attachSnapshotViewportEvidence([node], {
@@ -374,6 +396,22 @@ const single = {
   durationMs: 300,
   pointers: [fingers.pointers[0]],
 } as const;
+
+test('landscape sends app coordinates and leaves the panel rotation to the supervisor', async () => {
+  const landscape = { x: 0, y: 0, width: 844, height: 390 };
+  const b = setup(keyboardHidden, undefined, landscape);
+  const end = { x: 700, y: 200 };
+  const samples = [single.pointers[0].samples[0], { point: end, offsetMs: 300 }] as const;
+  await b.performGesturePlan({
+    options,
+    plan: { ...single, viewport: landscape, pointers: [{ pointerId: 0, samples }] },
+  });
+  const [contact] = vi.mocked(sendSimulatorContact).mock.calls[0]!;
+  expect(contact.viewport).toEqual(landscape);
+  expect(contact.rotation).toBeUndefined();
+  expect(contact.points.at(-1)).toEqual({ ...end, ms: 300 });
+  expect(delivered).toHaveBeenCalledOnce();
+});
 
 test('a timed path preserves the source and destination holds in one contact', async () => {
   const b = setup(keyboardHidden);
