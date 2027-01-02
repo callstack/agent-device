@@ -78,8 +78,11 @@ test('only a local iPhone or iPad simulator is native-only, and only when the da
   }
 });
 
-const bindRuntime = async (device: DeviceInfo) =>
-  await createApplePlatformRuntime(platformRuntimeHostFixture()).bind({
+const bindRuntime = async (
+  device: DeviceInfo,
+  runtime = createApplePlatformRuntime(platformRuntimeHostFixture()),
+) =>
+  await runtime.bind({
     device,
     intent: { kind: 'ordinary' },
     scope: {
@@ -543,3 +546,45 @@ test.each(['truncated', 'expired', 'replaced', 'different-generation', 'cancelle
     }
   },
 );
+
+test('the bound native runtime prepares both helpers before launch without sending input', async () => {
+  const events: string[] = [];
+  const { host, prewarmRunnerSession } = simulatorHost({ events });
+  const contact = await import('./simulator-input/contact.ts');
+  const route = await import('./snapshot-route.ts');
+  const display = await import('./simulator-display/runtime.ts');
+  const snapshots = createAppleSnapshotRoute(host);
+  const screen = display.createSimulatorDisplayRuntime();
+  vi.spyOn(display, 'createSimulatorDisplayRuntime').mockReturnValueOnce({
+    ...screen,
+    prewarm: vi.fn(),
+  });
+  vi.spyOn(route, 'createAppleSnapshotRoute').mockReturnValueOnce({
+    ...snapshots,
+    prepareNativeReader: async () => {
+      events.push('reader');
+    },
+    awaitObservable: async () => OBSERVABLE,
+  });
+  const sender = vi.spyOn(contact, 'prewarmSimulatorInput').mockImplementation(async () => {
+    events.push('sender');
+  });
+  const send = vi
+    .spyOn(contact, 'sendSimulatorContact')
+    .mockRejectedValue(new Error('unexpected input'));
+  const runtime = createApplePlatformRuntime(host);
+  try {
+    await using binding = await bindRuntime(ios, runtime);
+    await binding.operations.openApplication!(openInput());
+    expect(events).toContain('open');
+    const beforeLaunch = events.slice(0, events.indexOf('open'));
+    expect(beforeLaunch).toContain('reader');
+    expect(beforeLaunch).toContain('sender');
+    expect(sender).toHaveBeenCalledExactlyOnceWith(target.simulator, expect.any(AbortSignal));
+    expect(send).not.toHaveBeenCalled();
+    expect(prewarmRunnerSession).not.toHaveBeenCalled();
+  } finally {
+    await runtime.shutdown?.();
+    vi.restoreAllMocks();
+  }
+});
