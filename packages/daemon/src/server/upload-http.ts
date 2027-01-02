@@ -168,7 +168,7 @@ async function handleUploadPreflight(
   origin: string,
 ): Promise<void> {
   await runUploadRoute(req, res, authorize, ['preflight'], async (auth, ingress) => {
-    const body = await readRestJsonBody(req, 64 * 1024, ingress.onAcceptedBodyBytes);
+    const body = await readRestJsonBody(req, 64 * 1024, ingress);
     // The JSON body is fully received: inactivity stops here and the remaining work
     // observes only the aggregate (#4441).
     ingress.bodyComplete();
@@ -226,7 +226,7 @@ async function handleUploadFinalize(
   authorize: AuxiliaryHttpAuthorizer,
 ): Promise<void> {
   await runUploadRoute(req, res, authorize, ['finalize'], async (auth, ingress) => {
-    const body = await readRestJsonBody(req, 64 * 1024, ingress.onAcceptedBodyBytes);
+    const body = await readRestJsonBody(req, 64 * 1024, ingress);
     // The JSON body is fully received: inactivity stops here, so the post-body hash,
     // extraction and registration observe only the aggregate (#4441).
     ingress.bodyComplete();
@@ -300,10 +300,16 @@ function answerUploadFailure(
 async function readRestJsonBody(
   req: http.IncomingMessage,
   maxBodyBytes: number,
-  onAcceptedBytes: (bytes: number) => void,
+  ingress: UploadTransferIngress,
 ): Promise<Record<string, unknown>> {
   const raw = (
-    await readNodeHttpRequestBody(req, maxBodyBytes, 'Request body is too large.', onAcceptedBytes)
+    await readNodeHttpRequestBody(
+      req,
+      maxBodyBytes,
+      'Request body is too large.',
+      ingress.onAcceptedBodyBytes,
+      ingress.signal,
+    )
   ).toString('utf8');
   try {
     const parsed = JSON.parse(raw) as unknown;
