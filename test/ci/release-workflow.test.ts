@@ -246,7 +246,12 @@ test('the snapshot helper rerun compiles without an Actions cache token', () => 
 });
 
 const PLANNED_COMMIT_REF = /^\$\{\{\s*needs\.plan\.outputs\.commit\s*\}\}$/;
-const RELEASE_SOURCE_BUILDERS = ['build', 'compile-apple-runners', 'compile-helpers'];
+const RELEASE_SOURCE_BUILDERS = [
+  'build',
+  'compile-apple-runners',
+  'compile-helpers',
+  'compile-xcode-26-runner',
+];
 
 test('only the source builders and Android asset publisher check out the planned commit', () => {
   const jobs: string[] = [];
@@ -282,6 +287,16 @@ test('release publication follows the build and the Apple runner compile', () =>
   expect(workflow.jobs.build?.needs).toEqual(['plan', 'sign-helpers']);
   expect(workflow.jobs['compile-apple-runners']?.needs).toBe('plan');
   expect(workflow.jobs.publish?.needs).toEqual(['plan', 'build', 'compile-apple-runners']);
+});
+
+test('no release job waits for the Xcode 26 runners', () => {
+  const extra = ['compile-xcode-26-runner', 'xcode-26-runner-assets'];
+  for (const [name, job] of Object.entries(workflow.jobs)) {
+    if (extra.includes(name)) continue;
+    expect([job.needs ?? []].flat(), name).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/xcode-26-runner/)]),
+    );
+  }
 });
 
 // The two jobs split what `build:package` compiles, so a release still compiles the Apple runner

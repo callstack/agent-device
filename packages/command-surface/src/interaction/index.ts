@@ -78,9 +78,11 @@ const interactionEvidenceSchema: JsonSchema = objectSchema(
     foregroundApp: stringSchema('Foreground app bundle id or name, when the capture carries it.'),
     nodeCount: numberSchema('Node count in the post-action interactive-only capture.'),
     interactiveNodeCount: numberSchema('Subset of nodeCount the platform reports as hittable.'),
-    digest: stringSchema('Order-independent digest of the post-action node multiset.'),
+    digest: stringSchema(
+      'Order-independent digest of post-action node types, labels and identifiers.',
+    ),
     changedFromBefore: booleanSchema(
-      'Whether the post-action digest differs from the pre-action capture digest. false is evidence, not failure. Absent when no pre-action baseline was captured, so no comparison is claimed. With surfaceChange present, no digest comparison is made: it reports that surface transition.',
+      'True on a surface transition. On the same surface, compares the digest, control states (checked, selected, enabled) and values outside text fields. False means no change was observed. Omitted without a baseline.',
     ),
     surfaceChange: postActionSurfaceChangeSchema,
   },

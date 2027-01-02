@@ -6,7 +6,7 @@ import {
   scrubReplayVarValues,
   type ReplayVarScrubEntry,
 } from '@agent-device/contracts/replay-divergence-data';
-import { formatDivergenceActionLabel } from '@agent-device/ad-script';
+import { formatReplayReportActionLabel } from '@agent-device/selectors';
 import type { SnapshotDiagnosticsSummary } from '@agent-device/contracts/capture';
 import { buildDisplayPositionals } from '@agent-device/session-journal/session-event-action';
 import { type DaemonResponse } from '@agent-device/kernel/contracts';
@@ -65,7 +65,7 @@ export function buildReplayDivergenceFailureResponse(params: {
   } = params;
   return buildReplayDivergenceFailureResponseFromDescriptor({
     error,
-    actionLabel: formatDivergenceActionLabel(action),
+    actionLabel: formatReplayReportActionLabel(action),
     action: action.command,
     positionals: buildDisplayPositionals(action) ?? [],
     step,

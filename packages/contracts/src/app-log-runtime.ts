@@ -8,6 +8,7 @@ import type {
   HostToolchainPreparer,
   ManagedProcessIdentity,
   ManagedProcessOwnership,
+  ScopedSimctlCommand,
 } from './platform-runtime-host.ts';
 import type { ResourceOwnershipFence, RuntimeProviderMode } from './platform-runtime.ts';
 import type { PendingTransferGuard } from './async-lifecycle.ts';
@@ -123,6 +124,7 @@ export type AppLogProcessCommand =
        */
       request: Omit<HostCommandRequest, 'timeoutMs'>;
     }>
+  | Readonly<{ kind: 'apple-simctl'; command: ScopedSimctlCommand }>
   | Readonly<{
       kind: 'android-adb';
       serial: string;

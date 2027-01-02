@@ -44,7 +44,11 @@ bindTestCommandHost();
 const APP = 'com.example.app';
 const XCTEST_DEVICE: DeviceInfo = { ...IOS_DEVICE, iosPhysicalDeviceBackend: 'xctest' };
 
-type InteractorDrive = readonly [DeviceInfo, (interactor: Interactor) => Promise<unknown>];
+type InteractorDrive = readonly [
+  DeviceInfo,
+  (interactor: Interactor) => Promise<unknown>,
+  NodeJS.ProcessEnv?,
+];
 
 function press(overrides: Partial<PressPointOptions> = {}) {
   return (interactor: Interactor) =>
@@ -96,6 +100,11 @@ const INTERACTOR_SITES: Record<string, InteractorDrive> = {
   ],
   'ios-simulator.interactions-type.append': [IOS_SIMULATOR, (i) => i.type('hello', 10)],
   'ios-simulator.interactions-type.newline': [IOS_SIMULATOR, (i) => i.type('\n')],
+  'ios-simulator.interactions-fill.field-edits': [
+    IOS_SIMULATOR,
+    (i) => i.fill(10, 20, 'hello'),
+    { AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS: '1' },
+  ],
   'ios-simulator.interactions-fill.replace': [IOS_SIMULATOR, (i) => i.fill(10, 20, 'hello', 10)],
   'ios-simulator.interactions-fill.non-hittable-fallback': [
     IOS_SIMULATOR,
@@ -301,13 +310,13 @@ const SCOPED_SITES: Record<string, ScopedDrive> = {
 
 test('every Apple request site builds exactly its golden runner request', async () => {
   const captured: Array<readonly [string, RunnerCommand]> = [];
-  for (const [name, [device, drive]] of Object.entries(INTERACTOR_SITES)) {
+  for (const [name, [device, drive, env = {}]] of Object.entries(INTERACTOR_SITES)) {
     const calls: RecordedRunnerCall[] = [];
     await drive(
       createAppleInteractor(
         device,
         { appBundleId: APP },
-        { env: process.env, cwd: process.cwd() },
+        { env, cwd: process.cwd() },
         recordingRunnerProvider(calls),
       ),
     );

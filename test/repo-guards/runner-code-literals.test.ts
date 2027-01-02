@@ -91,7 +91,7 @@ test('every generated Swift code constant is emitted, not just declared', () => 
     dead,
     [],
     `declared but never emitted through the enum: ${dead.join(', ')} — route the emit site ` +
-      'through the constant or delete the declaration in runner-contract.ts',
+      'through the constant or delete the declaration in runner-error-codes.ts',
   );
 });
 

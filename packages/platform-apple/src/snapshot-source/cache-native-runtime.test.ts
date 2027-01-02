@@ -50,6 +50,18 @@ describe.skipIf(process.platform !== 'darwin')('native snapshot capture', () => 
 
   test.each([
     'stable',
+    'hit-foreign',
+    'hit-panels',
+    'hit-unknown',
+    'hit-lost',
+    'hit-turn',
+    'hit-no-ref',
+    'hit-empty',
+    'hit-none',
+    'hit-rot0',
+    'hit-rot90',
+    'hit-rot270',
+
     'client-enabled',
     'client-disabled',
     'client-missing',

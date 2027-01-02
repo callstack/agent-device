@@ -16,7 +16,9 @@
     "surfaceHostExecutables",
     "simulatorUdid",
     "expectedProcessStartTime",
-    "requireFullScreenWindow"
+    "requireFullScreenWindow",
+    "x",
+    "y"
   ],
   "responseKeys": [
     "protocolVersion",
@@ -34,7 +36,8 @@
     "error",
     "surfaceHostExecutable",
     "processStartTime",
-    "windowGeometry"
+    "windowGeometry",
+    "hit"
   ],
   "attributeKeys": [
     "XC_kAXXCAttributeElementType",

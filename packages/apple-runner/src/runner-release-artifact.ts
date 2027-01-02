@@ -18,10 +18,18 @@ import {
   isRecord,
   readHostCpuArchSync,
 } from './host.ts';
-import { requireRunnerPhaseRemainingMs, type RunnerPhaseBudget } from './runner-phase-budget.ts';
+import {
+  createRunnerPhaseBudget,
+  requireRunnerPhaseRemainingMs,
+  type RunnerPhaseBudget,
+} from './runner-phase-budget.ts';
+import { isXcode26, runnerReleaseAssetStem } from './runner-release-asset.ts';
 import { resolveExistingXctestrunProductPaths } from './runner-xctestrun-products.ts';
 
 const RELEASE_FETCH_TIMEOUT_MS = 2500;
+const XCODE_26_ARCHIVE_TIMEOUT_MS = 15_000;
+// The slowest measured compile on a GitHub runner took 98 s. A stalled download must leave time for it.
+const LOCAL_BUILD_RESERVE_MS = 100_000;
 const MANIFEST_MAX_BYTES = 4096;
 const ARCHIVE_MAX_BYTES = 12 * 1024 * 1024;
 
@@ -29,7 +37,6 @@ function acceptsRelease(metadata: RunnerXctestrunCacheMetadata): boolean {
   return (
     metadata.deviceKind === 'simulator' &&
     metadata.sdkName === 'iphonesimulator' &&
-    /^27(?:\.|$)/.test(metadata.xcodeVersion) &&
     /^\d+\.\d+\.\d+$/.test(metadata.packageVersion) &&
     JSON.stringify(metadata.runnerBundleBuildSettings) ===
       JSON.stringify(resolveRunnerBundleBuildSettings({})) &&
@@ -43,7 +50,7 @@ function acceptsRelease(metadata: RunnerXctestrunCacheMetadata): boolean {
 async function fetchReleaseFile(
   url: string,
   maxBytes: number,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
 ): Promise<Buffer | null> {
   const response = await fetch(url, { signal });
   if (!response.ok || !response.body) {
@@ -91,11 +98,53 @@ function readMatchingManifest(data: Buffer, expected: RunnerXctestrunCacheMetada
   return { sha256: manifest.sha256, xctestrun: manifest.xctestrun };
 }
 
-function createReleaseExtractionSignal(budget: RunnerPhaseBudget | undefined) {
-  const remaining = requireRunnerPhaseRemainingMs(budget, 'runner_release_extract');
-  if (remaining === undefined) return budget?.signal;
-  const timeout = AbortSignal.timeout(remaining);
+function createReleaseStepSignal(
+  budget: RunnerPhaseBudget | undefined,
+  phase: string,
+  limitMs = Infinity,
+): AbortSignal | undefined {
+  const timeoutMs = Math.min(limitMs, requireRunnerPhaseRemainingMs(budget, phase) ?? Infinity);
+  if (timeoutMs === Infinity) return budget?.signal;
+  const timeout = AbortSignal.timeout(timeoutMs);
   return budget?.signal ? AbortSignal.any([budget.signal, timeout]) : timeout;
+}
+
+/** The part of `budget` a download may spend while a local build can still follow it. */
+function reserveLocalBuild(budget: RunnerPhaseBudget | undefined): RunnerPhaseBudget | undefined {
+  const remainingMs = budget?.deadline?.remainingMs();
+  if (remainingMs === undefined) return budget;
+  return createRunnerPhaseBudget(remainingMs - LOCAL_BUILD_RESERVE_MS, budget?.signal);
+}
+
+type ReleaseDownloadSignals = {
+  manifest: AbortSignal | undefined;
+  /** Called when the archive request starts. Throws when the time for it is spent. */
+  startArchive: () => AbortSignal | undefined;
+};
+
+/** Limits both downloads, or returns null when a local build needs all the time that is left. */
+function createReleaseDownloadSignals(
+  xcodeVersion: string,
+  budget: RunnerPhaseBudget | undefined,
+): ReleaseDownloadSignals | null {
+  const limitManifest = (from: RunnerPhaseBudget | undefined) =>
+    createReleaseStepSignal(from, 'runner_release_lookup', RELEASE_FETCH_TIMEOUT_MS);
+  if (!isXcode26(xcodeVersion)) {
+    const shared = limitManifest(budget);
+    return { manifest: shared, startArchive: () => shared };
+  }
+  const downloadBudget = reserveLocalBuild(budget);
+  const downloadMs = downloadBudget?.deadline?.remainingMs() ?? Infinity;
+  if (downloadMs < RELEASE_FETCH_TIMEOUT_MS) return null;
+  return {
+    manifest: limitManifest(downloadBudget),
+    startArchive: () =>
+      createReleaseStepSignal(
+        downloadBudget,
+        'runner_release_download',
+        XCODE_26_ARCHIVE_TIMEOUT_MS,
+      ),
+  };
 }
 
 /** Stages a complete release product set under the caller's existing runner cache lock. */
@@ -104,12 +153,12 @@ async function stageRunnerReleaseArtifact(
   expected: RunnerXctestrunCacheMetadata,
   budget: RunnerPhaseBudget | undefined,
 ): Promise<{ directory: string; xctestrunPath: string; productPaths: string[] } | null> {
-  if (!acceptsRelease(expected)) return null;
-  const remaining = requireRunnerPhaseRemainingMs(budget, 'runner_release_lookup');
-  const timeout = AbortSignal.timeout(Math.min(RELEASE_FETCH_TIMEOUT_MS, remaining ?? Infinity));
-  const downloadSignal = budget?.signal ? AbortSignal.any([budget.signal, timeout]) : timeout;
   const version = expected.packageVersion;
-  const base = `https://github.com/callstack/agent-device/releases/download/v${version}/agent-device-ios-local-runner-${version}`;
+  const stem = runnerReleaseAssetStem(version, expected);
+  if (!stem || !acceptsRelease(expected)) return null;
+  const signals = createReleaseDownloadSignals(expected.xcodeVersion, budget);
+  if (!signals) return null;
+  const base = `https://github.com/callstack/agent-device/releases/download/v${version}/${stem}`;
   let download: string | undefined;
   let directory: string | undefined;
   let staged = false;
@@ -117,17 +166,21 @@ async function stageRunnerReleaseArtifact(
     const data = await fetchReleaseFile(
       `${base}.manifest.json`,
       MANIFEST_MAX_BYTES,
-      downloadSignal,
+      signals.manifest,
     );
     const manifest = data && readMatchingManifest(data, expected);
     if (!manifest) return null;
-    const archive = await fetchReleaseFile(`${base}.tar.gz`, ARCHIVE_MAX_BYTES, downloadSignal);
+    const archive = await fetchReleaseFile(
+      `${base}.tar.gz`,
+      ARCHIVE_MAX_BYTES,
+      signals.startArchive(),
+    );
     if (!archive) return null;
     if (createHash('sha256').update(archive).digest('hex') !== manifest.sha256) {
       throw new Error('Apple runner release checksum mismatch');
     }
 
-    const signal = createReleaseExtractionSignal(budget);
+    const signal = createReleaseStepSignal(budget, 'runner_release_extract');
     const build = path.join(derived, 'Build');
     await fs.mkdir(build, { recursive: true });
     download = await fs.mkdtemp(path.join(build, 'ReleaseProducts-'));

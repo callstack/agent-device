@@ -1,5 +1,6 @@
 export {
   HOST_COMMAND_REASONS,
+  boundCommandHost,
   coerceExecResult,
   commandHostEnvironment,
   commandDeveloperDir,

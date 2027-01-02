@@ -768,3 +768,29 @@ test('an iOS single point press carries request evidence into the native tap com
     coordinateTapTextInputEvidence: evidence,
   });
 });
+
+test('only opted-in handheld simulator fills request keyboard-preserving field edits', async () => {
+  mockRunAppleRunnerCommand.mockResolvedValue({});
+  for (const [device, setting, enabled] of [
+    [IOS_TEST_SIMULATOR, '1', true],
+    [IOS_TEST_SIMULATOR, undefined, undefined],
+    [IOS_TEST_DEVICE, '1', undefined],
+    [TVOS_TEST_SIMULATOR, '1', undefined],
+    [VISIONOS_TEST_SIMULATOR, '1', undefined],
+  ] as const) {
+    const { overrides } = iosRunnerOverrides(
+      device,
+      {},
+      {
+        AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS: setting,
+      },
+    );
+    mockRunAppleRunnerCommand.mockClear();
+    await overrides.fill!(1, 2, 'hello');
+    assert.equal(mockRunAppleRunnerCommand.mock.calls.length, 1);
+    assert.equal(mockRunAppleRunnerCommand.mock.lastCall?.[1].simulatorFieldEdits, enabled);
+    await overrides.type!('hello');
+    assert.equal(mockRunAppleRunnerCommand.mock.calls.length, 2);
+    assert.equal(mockRunAppleRunnerCommand.mock.lastCall?.[1].simulatorFieldEdits, undefined);
+  }
+});

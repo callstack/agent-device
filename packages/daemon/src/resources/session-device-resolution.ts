@@ -129,7 +129,7 @@ export async function refreshSessionDeviceIfNeeded(
   }
   // A live XCUITest runner session is attached to this exact UDID, which
   // proves the simulator still exists and is booted — the two facts the
-  // ~0.7s re-resolve inventory listing exists to establish.
+  // re-resolve inventory listing exists to establish.
   if ((await platformServices.appleSessionObservation.observeRunnerSession(device.id))?.alive) {
     return { ...device, booted: true };
   }

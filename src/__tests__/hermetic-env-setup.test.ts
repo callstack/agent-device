@@ -10,7 +10,10 @@ import {
 } from '../../scripts/lib/vitest-concurrency.ts';
 import vitestConfig from '../../vitest.config.ts';
 
-const HERMETIC_ENV_SETUP = 'src/__tests__/hermetic-env-setup.ts';
+const HERMETIC_SETUPS = [
+  'src/__tests__/hermetic-env-setup.ts',
+  'packages/platform-apple/src/__tests__/hermetic-xcode-setup.ts',
+];
 const AMBIENT_DAEMON_VARS = [
   'AGENT_DEVICE_DAEMON_BASE_URL',
   'AGENT_DEVICE_DAEMON_AUTH_TOKEN',
@@ -57,16 +60,15 @@ test('an unusable worker override falls through to the default cap', () => {
 
 // Wiring: the scrub only helps if every project loads it as a setup file. CI runs with the
 // vars unset, so a dropped wiring is otherwise invisible — assert it structurally instead.
-test('every vitest project wires the hermetic-env setup', () => {
+test('every vitest project wires the hermetic setups', () => {
   const projects = (vitestConfig.test?.projects ?? []) as unknown as ReadonlyArray<ProjectShape>;
   assert.ok(projects.length > 0, 'expected configured vitest projects');
   for (const project of projects) {
     const name = project.test?.name ?? '(unnamed)';
     const setupFiles = project.test?.setupFiles ?? [];
-    assert.ok(
-      setupFiles.includes(HERMETIC_ENV_SETUP),
-      `project "${name}" must wire ${HERMETIC_ENV_SETUP} in setupFiles`,
-    );
+    for (const setup of HERMETIC_SETUPS) {
+      assert.ok(setupFiles.includes(setup), `project "${name}" must wire ${setup} in setupFiles`);
+    }
   }
 });
 

@@ -5,6 +5,7 @@ export { resolveDeclaredScriptPlatform } from './internal/open-script.ts';
 
 export {
   appendScriptSeriesFlags,
+  formatCommandName,
   formatDivergenceActionLabel,
   formatScriptArg,
   formatScriptStringLiteral,

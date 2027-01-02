@@ -160,13 +160,18 @@ export async function withCommandHost<T>(
  * Outside a scope there is no host to answer with, so it refuses rather than guess.
  */
 export function commandHostEnvironment(): HostEnvironment {
-  const scope = commandHostScope.getStore();
-  if (!scope) {
+  const host = boundCommandHost();
+  if (!host) {
     throw new AppError('COMMAND_FAILED', 'No host environment is bound to this command.', {
       reason: HOST_COMMAND_REASONS.hostEnvironmentUnscoped.reason,
     });
   }
-  return scope.host;
+  return host;
+}
+
+/** The host of the enclosing {@link withCommandHost} scope, or `undefined` outside one. */
+export function boundCommandHost(): HostEnvironment | undefined {
+  return commandHostScope.getStore()?.host;
 }
 
 /** Effective toolchain selection; an explicitly empty request value selects `xcode-select`. */

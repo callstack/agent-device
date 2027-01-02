@@ -635,3 +635,87 @@ NSString * _Nullable RunnerResolveWindowScreen(id window, id _Nullable *screen, 
   *displayID = resolvedDisplayID;
   return nil;
 }
+
+#if TARGET_OS_IOS && TARGET_OS_SIMULATOR
+@protocol RunnerEditableElement <AgentDeviceForegroundElement>
+- (id<RunnerEditableElement>)firstResponder;
+- (id<RunnerEditableElement>)uiElement;
+- (id)axElement;
+- (NSString *)value;
+- (BOOL)hasTextEntry;
+- (NSRange)selectedTextRange;
+- (void)setSelectedTextRange:(NSRange)range;
+- (void)insertText:(NSString *)text;
+@end
+
+@protocol RunnerXCField <NSObject>
+- (uint64_t)elementOrHash;
+- (uint64_t)elementID;
+- (pid_t)processIdentifier;
+@end
+
+typedef struct { uint64_t hash, identifier; } RunnerElementID;
+
+@implementation RunnerSimulatorField {
+  pid_t _pid;
+  RunnerElementID _key;
+  RunnerElementID (*_identity)(id);
+}
+
++ (instancetype)bindSnapshot:(id)snapshot pid:(pid_t)pid {
+  RunnerSimulatorField *binding = [self new];
+  __block BOOL matched = NO;
+  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
+    id<RunnerXCField> target = [RunnerAXSnapshotBridge accessibilityElementForSnapshot:snapshot];
+    if (pid <= 0 || target.processIdentifier != pid || !target.elementID) return;
+    binding->_pid = pid;
+    binding->_key = (RunnerElementID){target.elementOrHash, target.elementID};
+    RunnerForegroundElementClass();
+    binding->_identity = dlsym(RTLD_DEFAULT, "_AXUIElementIDForElement");
+    matched = binding->_identity && [binding focusedField] != nil;
+  }];
+  return !exception && matched ? binding : nil;
+}
+
+// The keyboard can move the field between reads. AXRuntime and XCTest keep the
+// same process, element hash and element ID through that movement.
+- (id<RunnerEditableElement>)focusedField {
+  id<RunnerEditableElement> app = (id)[RunnerForegroundElementClass() primaryApp];
+  if (app.pid != _pid) return nil;
+  id<RunnerEditableElement> field = app.firstResponder;
+  if (field.pid != _pid || !field.hasTextEntry || ![field respondsToSelector:@selector(insertText:)]) return nil;
+  id raw = field.uiElement.axElement;
+  if (!raw) return nil;
+  RunnerElementID key = _identity(raw);
+  return key.identifier == _key.identifier && key.hash == _key.hash ? field : nil;
+}
+
+- (BOOL)selectValue:(NSString *)value {
+  __block BOOL selected = NO;
+  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
+    id<RunnerEditableElement> field = [self focusedField];
+    if (!value.length || ![field.value isEqualToString:value]) return;
+    NSRange range = NSMakeRange(0, value.length);
+    [field setSelectedTextRange:range];
+    // AXElement caches attributes. Reacquire the responder to prove selection before Delete.
+    id<RunnerEditableElement> fresh = [self focusedField];
+    selected = [fresh.value isEqualToString:value] && NSEqualRanges(fresh.selectedTextRange, range);
+  }];
+  return !exception && selected;
+}
+
+- (BOOL)insertText:(NSString *)text {
+  __block BOOL done = NO;
+  NSString *exception = [RunnerObjCExceptionCatcher catchException:^{
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
+      usingBlock:^(NSString *character, NSRange range, NSRange enclosingRange, BOOL *stop) {
+        id<RunnerEditableElement> current = [self focusedField];
+        if (!current) { *stop = YES; return; }
+        [current insertText:character];
+        done = NSMaxRange(range) == text.length;
+      }];
+  }];
+  return !exception && done;
+}
+@end
+#endif

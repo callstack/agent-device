@@ -50,6 +50,8 @@ export type AndroidUiHierarchy = {
   scrollable?: boolean;
   canScrollForward?: boolean;
   canScrollBackward?: boolean;
+  canScrollUp?: boolean;
+  canScrollDown?: boolean;
   scrollAxis?: AndroidScrollAxis;
   webContent?: boolean;
   windowIndex?: number;
@@ -145,6 +147,14 @@ export function isAgentTarget(node: AndroidNode): boolean {
 
 export function hostsWebContent(node: AndroidNode): boolean {
   return node.webContent === true || node.type?.toLowerCase() === WEB_VIEW_CLASS_NAME;
+}
+
+export function isVerticalWebScroller(node: AndroidNode): boolean {
+  return (
+    hostsWebContent(node) &&
+    node.visibleToUser !== false &&
+    (node.canScrollUp === true || node.canScrollDown === true)
+  );
 }
 
 export function isVerticalComposeScroller(node: AndroidNode): boolean {

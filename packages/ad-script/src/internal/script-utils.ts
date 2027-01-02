@@ -265,6 +265,11 @@ function isBareScriptToken(value: string): boolean {
   return BARE_SCRIPT_TOKEN_RE.test(value);
 }
 
+/** The part of a command token that is safe to show: `type"hunter2"` is one token. */
+export function formatCommandName(command: string): string {
+  return /^[a-z-]+/i.exec(command)?.[0] ?? 'unknown command';
+}
+
 const TYPED_TEXT_COMMANDS = new Set(['fill', 'type']);
 
 type DivergenceActionLabelInput = {

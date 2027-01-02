@@ -28,7 +28,10 @@ import {
   type RuntimeAdmissionBindings,
 } from './runtime-admission.ts';
 import { runtimeExecutionFromContext } from './snapshot-runtime-capture-input.ts';
-import type { QuerySelectorRuntimeOperations } from '@agent-device/contracts/selector-observation-runtime';
+import type {
+  QuerySelectorRuntimeOperations,
+  ReadTouchReceiverRuntimeOperations,
+} from '@agent-device/contracts/selector-observation-runtime';
 import type { DaemonFailureResponse } from '@agent-device/kernel/contracts';
 
 /**
@@ -55,6 +58,7 @@ export type BoundGestureExecutor = Readonly<{
    * off-screen guard the touch rows do. Absence refuses on the capture's verdict unchanged.
    */
   querySelector?: QuerySelectorRuntimeOperations['querySelector'];
+  readTouchReceiver?: ReadTouchReceiverRuntimeOperations['readTouchReceiver'];
 }>;
 
 export type ResolvedGestureRuntime =
@@ -181,6 +185,15 @@ function gestureViewportScope(input: GestureCommandInput): GestureViewportScope 
  * what lets the cutover gate prove no parallel route exists. The branches read alike because
  * the tiers share their mechanics; what differs is the cell each one proves.
  */
+function optionalObservationReads(
+  operations: Partial<Pick<BoundGestureExecutor, 'querySelector' | 'readTouchReceiver'>>,
+): Pick<BoundGestureExecutor, 'querySelector' | 'readTouchReceiver'> {
+  return {
+    ...(operations.querySelector ? { querySelector: operations.querySelector } : {}),
+    ...(operations.readTouchReceiver ? { readTouchReceiver: operations.readTouchReceiver } : {}),
+  };
+}
+
 async function bindGestureTier(
   bind: Extract<Awaited<ReturnType<typeof admitRuntimeOperations>>, { type: 'admitted' }>['bind'],
   device: DeviceInfo,
@@ -194,9 +207,7 @@ async function bindGestureTier(
         performPlan: async (gesturePlan, context) =>
           await runtime.operations.performGesturePlan(gesturePlanInput(gesturePlan, context)),
         ...selectGestureFrame(runtime, scope),
-        ...(runtime.operations.querySelector
-          ? { querySelector: runtime.operations.querySelector }
-          : {}),
+        ...optionalObservationReads(runtime.operations),
       };
     }
     case 'directional-fling': {
@@ -207,9 +218,7 @@ async function bindGestureTier(
             gesturePlanInput(gesturePlan, context),
           ),
         ...selectGestureFrame(runtime),
-        ...(runtime.operations.querySelector
-          ? { querySelector: runtime.operations.querySelector }
-          : {}),
+        ...optionalObservationReads(runtime.operations),
       };
     }
     case 'multi-touch': {
@@ -220,9 +229,7 @@ async function bindGestureTier(
             gesturePlanInput(gesturePlan, context),
           ),
         ...selectGestureFrame(runtime),
-        ...(runtime.operations.querySelector
-          ? { querySelector: runtime.operations.querySelector }
-          : {}),
+        ...optionalObservationReads(runtime.operations),
       };
     }
     case 'target-authored-drag': {
@@ -234,9 +241,7 @@ async function bindGestureTier(
           ),
         // A held pan reaches this tier too, and a pan's frame read includes the keyboard.
         ...selectGestureFrame(runtime, scope),
-        ...(runtime.operations.querySelector
-          ? { querySelector: runtime.operations.querySelector }
-          : {}),
+        ...optionalObservationReads(runtime.operations),
       };
     }
   }
