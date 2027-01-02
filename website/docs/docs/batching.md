@@ -51,6 +51,35 @@ Inline, for small payloads:
 agent-device batch --steps '[{"command":"open","input":{"app":"settings"}},{"command":"wait","input":{"kind":"duration","durationMs":100}}]'
 ```
 
+## Take repeated screenshots
+
+If you know the steps in advance, start the CLI once. For example, to sample a changing screen
+twice in an open session named `sim`, give each capture its own path so the second image
+does not overwrite the first.
+
+```bash
+agent-device batch --session sim --json --steps '[
+  {"command":"screenshot","input":{"path":"first.png"}},
+  {"command":"screenshot","input":{"path":"second.png"}}
+]'
+```
+
+The daemon captures each image in order. The interval depends on how long each step takes.
+To capture a specific UI state, insert a `wait` step before the corresponding screenshot.
+
+If each image determines the next action, keep one [Node.js client](/docs/client-api) alive
+for the loop. Each call still captures a fresh image, and you pay the Node.js startup cost once.
+
+```js
+import { createAgentDeviceClient } from 'agent-device';
+
+const client = createAgentDeviceClient({ session: 'sim' });
+for (let i = 0; i < 3; i++) {
+  const frame = await client.capture.screenshot({ path: `shot-${i}.png` });
+  console.log(frame.path, frame.width, frame.height);
+}
+```
+
 ## Step payload format
 
 Pass `batch` a JSON array of steps:
