@@ -134,6 +134,8 @@ On web, `agent-device click id=reply-beta` targets a button such as
 `data-testid` as the identifier. DOM `id` values can change on reload and are ignored.
 For reads that skip bounds, such as `get attrs`, use a label or a current ref.
 
+On iOS, `role=cell` or `role=button` with a single `label` falls back to descendant title text (and button labels for `role=cell`) on the nearest matching-role container without its own label.
+
 On Android, `id=` matches the element's full resource-id, which keeps its `pkg:id/name` form for
 native XML ids, while a React Native `testID` arrives bare (`id="login"`). A Jetpack Compose
 `Modifier.testTag` is exposed to agent-device only when the app sets

@@ -36,6 +36,7 @@ import {
   interactionVerb,
   type InteractionAction,
 } from '@agent-device/selectors/interaction-action';
+import { publicPlatformString } from '@agent-device/kernel/device';
 import { normalizeError } from '@agent-device/kernel/errors';
 import {
   centerOfRect,
@@ -222,7 +223,7 @@ export async function handleFindCommands(params: FindRouteInput): Promise<Daemon
     action,
     selectorExpression,
     flags: req.flags,
-    platform: device.platform,
+    platform: publicPlatformString(device),
   });
   // Matched and unmatched outcomes both consumed this capture: when it is an occluding system
   // surface, the response must disclose that app content is occluded.

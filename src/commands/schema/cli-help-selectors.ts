@@ -24,6 +24,7 @@ Matching:
   Boolean keys take true or false: visible=false, editable=true. visible, hidden, editable, selected, focused, enabled, and hittable test the element state of that name.
   checked tests a switch, checkbox, radio, or checkable menu item. checked=true matches only an explicitly checked control and checked=false only an explicitly unchecked one; a mixed state and an element with no checked state match neither.
   On web, click id= matches data-testid on a snapshot ref. DOM ids are ignored. Reads without bounds use labels or refs.
+  On iOS, role=cell or role=button with a single label falls back to descendant title text (and button labels for role=cell) on the nearest matching-role container without its own label.
   On Android, id= matches the full resource-id (pkg:id/name for native XML ids); a React Native testID arrives bare (id="login").
   Matches in distinct subtrees make a mutating command fail with AMBIGUOUS_MATCH and a candidate list. Retry with one candidate ref, or narrow the selector with role, id, or longer text.
 

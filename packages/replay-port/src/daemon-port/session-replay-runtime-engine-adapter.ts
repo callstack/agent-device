@@ -17,6 +17,7 @@ import {
   errorResponse,
   type ResponseLevel,
 } from '@agent-device/kernel/contracts';
+import { publicPlatformString } from '@agent-device/kernel/device';
 import type { SnapshotTimingSample } from '@agent-device/contracts/capture';
 import { withReplayFailureDiagnostics } from './session-replay-runtime-failure.ts';
 
@@ -223,7 +224,7 @@ export function createAdReplayStepRuntime(params: {
           token,
           action,
           nodes: [...observation.nodes],
-          platform: session!.device.platform,
+          platform: publicPlatformString(session!.device),
         }),
       };
     },
