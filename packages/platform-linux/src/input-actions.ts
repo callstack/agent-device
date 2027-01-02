@@ -1,5 +1,9 @@
 import { discloseDispatchAfterSteps } from '@agent-device/kernel/errors';
-import type { LinuxInputProvider, LinuxToolProvider } from './tool-provider-types.ts';
+import type {
+  LinuxInputProvider,
+  LinuxInputTool,
+  LinuxToolProvider,
+} from './tool-provider-types.ts';
 import {
   DEFAULT_SCROLL_AMOUNT,
   type ScrollDirection,
@@ -28,8 +32,12 @@ async function ydotool(provider: LinuxToolProvider, ...args: string[]): Promise<
  * the pointer on its last coordinate action, and every retry of that action then dies in this
  * hang, reporting the retry's first coordinate step instead of the attempt's real failure.
  */
-async function moveTo(provider: LinuxToolProvider, x: number, y: number): Promise<void> {
-  const { tool } = await ensureInputTool(provider);
+async function moveTo(
+  provider: LinuxToolProvider,
+  tool: LinuxInputTool,
+  x: number,
+  y: number,
+): Promise<void> {
   if (tool === 'xdotool') {
     if (await pointerAlreadyAt(provider, x, y)) return;
     await xdotool(provider, 'mousemove', '--sync', String(x), String(y));
@@ -67,6 +75,19 @@ async function pointerAlreadyAt(
  * Both `combo` (xdotool keysym notation) and `scancodes` (ydotool
  * key:state pairs) must be provided — ydotool requires scancodes.
  */
+async function sendKeyWithTool(
+  provider: LinuxToolProvider,
+  tool: LinuxInputTool,
+  combo: string,
+  scancodes: string[],
+): Promise<void> {
+  if (tool === 'xdotool') {
+    await xdotool(provider, 'key', '--clearmodifiers', combo);
+  } else {
+    await ydotool(provider, 'key', ...scancodes);
+  }
+}
+
 export async function sendKey(
   provider: LinuxToolProvider,
   combo: string,
@@ -79,11 +100,7 @@ export async function sendKey(
   }
 
   const { tool } = await ensureInputTool(provider);
-  if (tool === 'xdotool') {
-    await xdotool(provider, 'key', '--clearmodifiers', combo);
-  } else {
-    await ydotool(provider, 'key', ...scancodes);
-  }
+  await sendKeyWithTool(provider, tool, combo, scancodes);
 }
 
 // ── Mouse actions ───────────────────────────────────────────────────────
@@ -96,13 +113,13 @@ const YDOTOOL_LEFT_UP = '0x80';
 
 async function clickButton(
   provider: LinuxToolProvider,
+  tool: LinuxInputTool,
   x: number,
   y: number,
   xdoBtn: string,
   ydoCode: string,
 ): Promise<void> {
-  await moveTo(provider, x, y);
-  const { tool } = await ensureInputTool(provider);
+  await moveTo(provider, tool, x, y);
   if (tool === 'xdotool') {
     await xdotool(provider, 'click', xdoBtn);
   } else {
@@ -123,7 +140,8 @@ async function clickLinuxButton(
     return;
   }
 
-  await clickButton(provider, x, y, xdoBtn, ydoCode);
+  const { tool } = await ensureInputTool(provider);
+  await clickButton(provider, tool, x, y, xdoBtn, ydoCode);
 }
 
 export async function pressLinux(provider: LinuxToolProvider, x: number, y: number): Promise<void> {
@@ -157,7 +175,7 @@ export async function doubleClickLinux(
   }
 
   const { tool } = await ensureInputTool(provider);
-  await moveTo(provider, x, y);
+  await moveTo(provider, tool, x, y);
   if (tool === 'xdotool') {
     await xdotool(provider, 'click', '--repeat', '2', '1');
   } else {
@@ -178,7 +196,7 @@ export async function longPressLinux(
   }
 
   const { tool } = await ensureInputTool(provider);
-  await moveTo(provider, x, y);
+  await moveTo(provider, tool, x, y);
   if (tool === 'xdotool') {
     await xdotool(provider, 'mousedown', '1');
     await provider.sleep(durationMs);
@@ -210,7 +228,7 @@ export async function swipeLinux(
   }
 
   const { tool } = await ensureInputTool(provider);
-  await moveTo(provider, x1, y1);
+  await moveTo(provider, tool, x1, y1);
   if (tool === 'xdotool') {
     await xdotool(provider, 'mousedown', '1');
     await xdotool(provider, 'mousemove', '--sync', String(x2), String(y2));
@@ -311,6 +329,22 @@ function scrollDurationResult(
 
 // ── Keyboard actions ────────────────────────────────────────────────────
 
+async function typeWithTool(
+  provider: LinuxToolProvider,
+  tool: LinuxInputTool,
+  text: string,
+  delayMs = 0,
+): Promise<void> {
+  if (tool === 'xdotool') {
+    const args = ['type'];
+    if (delayMs > 0) args.push('--delay', String(delayMs));
+    args.push('--clearmodifiers', '--', text);
+    await xdotool(provider, ...args);
+  } else {
+    await ydotool(provider, 'type', '--', text);
+  }
+}
+
 export async function typeLinux(
   provider: LinuxToolProvider,
   text: string,
@@ -322,14 +356,7 @@ export async function typeLinux(
   }
 
   const { tool } = await ensureInputTool(provider);
-  if (tool === 'xdotool') {
-    const args = ['type'];
-    if (delayMs > 0) args.push('--delay', String(delayMs));
-    args.push('--clearmodifiers', '--', text);
-    await xdotool(provider, ...args);
-  } else {
-    await ydotool(provider, 'type', '--', text);
-  }
+  await typeWithTool(provider, tool, text, delayMs);
 }
 
 export async function fillLinux(
@@ -339,18 +366,32 @@ export async function fillLinux(
   text: string,
   delayMs = 0,
 ): Promise<void> {
+  if (provider.input) {
+    await pressLinux(provider, x, y);
+    await provider.sleep(100);
+    await sendKey(provider, 'ctrl+a', ['29:1', '30:1', '30:0', '29:0']);
+    await provider.sleep(50);
+    if (text.length === 0) {
+      await sendKey(provider, 'BackSpace', ['14:1', '14:0']);
+      return;
+    }
+    await typeLinux(provider, text, delayMs);
+    return;
+  }
+
+  const { tool } = await ensureInputTool(provider);
   // Click to focus the field
-  await pressLinux(provider, x, y);
+  await clickButton(provider, tool, x, y, '1', '0xC0');
   await provider.sleep(100);
   // Select all existing text (Ctrl+A scancodes: Ctrl=29, A=30)
-  await sendKey(provider, 'ctrl+a', ['29:1', '30:1', '30:0', '29:0']);
+  await sendKeyWithTool(provider, tool, 'ctrl+a', ['29:1', '30:1', '30:0', '29:0']);
   await provider.sleep(50);
   if (text.length === 0) {
     // The clear-field request (#2063): typing zero characters over the selection would leave
     // the old value selected but intact, so delete the selection instead (BackSpace=14).
-    await sendKey(provider, 'BackSpace', ['14:1', '14:0']);
+    await sendKeyWithTool(provider, tool, 'BackSpace', ['14:1', '14:0']);
     return;
   }
   // Type replacement text
-  await typeLinux(provider, text, delayMs);
+  await typeWithTool(provider, tool, text, delayMs);
 }
