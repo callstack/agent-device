@@ -573,7 +573,9 @@ test('a Simulator open lets the launched app become observable instead of sleepi
     execution: { plannedOperations: ['captureSnapshot'] },
   });
 
-  expect(awaitObservable).toHaveBeenCalledWith(simulator, 'com.example.app', signal);
+  expect(awaitObservable).toHaveBeenCalledWith(simulator, 'com.example.app', signal, {
+    readDisabledBridgeOnce: false,
+  });
   expect(outcome.timing.postOpenObservation).toBe('observable');
   expect(events).toEqual(['release', 'open', 'observe']);
 });

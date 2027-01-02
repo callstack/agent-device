@@ -88,6 +88,7 @@ Decision history: until 2026-11 the runner compiled its private-AX tier for iOS 
 
 - Daemon filters, retries, or Maestro heuristics cannot recover nodes that XCTest never returned. They only make the failure slower.
 - The generation circuit costs a hybrid app's web screen one refused round trip for each generation, not one on every `wait` poll.
+  A custom-scheme URL `open` is the exception. It makes one bounded read through an open circuit, because a refusal costs less than the launch-confirmation window that an answer avoids. The circuit stays open.
 - Activation (`XCUIApplication.activate()` or `simctl launch`) cancels an authentication session and makes the surface black. Without activation, a foreground host cannot have a stale tree.
 - A torn-down host can serve a richer tree than a live host, and under a system sheet the app stays the AX `primaryApp`. Thus, tree content cannot prove presence.
 - A published rect is an address. No pair of rects in a mixed-space tree can answer "how far apart", so that tree is not half-usable. A rect and its actionability verdict share one oriented frame, so they cannot disagree.

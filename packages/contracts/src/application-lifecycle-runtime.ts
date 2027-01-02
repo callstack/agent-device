@@ -236,7 +236,8 @@ export type PostOpenObservation =
  * - `target`: an iOS Simulator could not resolve the app's bridge target; the error `code` and
  *   typed `reason`.
  * - `bridge`: the iOS Simulator host AX bridge failed with this failure `kind` and `code`.
- * - `circuit`: the bridge circuit is open for this app generation, so the probe did not run.
+ * - `circuit`: the bridge circuit is open for this app generation. The probe did not run, or the one
+ *   bounded read that a custom-scheme URL open still makes was refused.
  */
 export type PostOpenObservationFailure =
   | Readonly<{ source: 'capture'; code: string; reason?: string }>

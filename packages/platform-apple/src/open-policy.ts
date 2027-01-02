@@ -14,6 +14,7 @@ import {
   hasSimulatorBridge,
   isProvenNotRunning,
   type LaunchObservation,
+  type LaunchObservationOptions,
   type LaunchObservationPort,
 } from './snapshot-observability.ts';
 import type { LaunchConfirmationAttempt } from './launch-confirmation.ts';
@@ -159,9 +160,11 @@ export async function settleAppleOpen(
   timing: MutableOpenTiming,
 ): Promise<LaunchConfirmationOutcome | LaunchConfirmationAbsent | undefined> {
   const startedAtMs = Date.now();
-  const observe = async () =>
-    await observeLaunchedApp(binding, input, localIosSimulator, launch.observation);
-  let observed = await observe();
+  const observe = async (options?: LaunchObservationOptions) =>
+    await observeLaunchedApp(binding, input, localIosSimulator, launch.observation, options);
+  // An open circuit would send every URL open through the whole alert window, so the first
+  // observation of one asks the bridge once more.
+  let observed = await observe({ readDisabledBridgeOnce: launch.answerConfirmation !== undefined });
   const mayBeCovered =
     observed?.observation !== 'observable' || (await launch.confirmationExpected?.()) === true;
   let report: LaunchConfirmationOutcome | undefined;
@@ -367,8 +370,14 @@ async function observeLaunchedApp(
   input: OpenApplicationInput,
   localIosSimulator: boolean,
   observation: LaunchObservationPort | undefined,
+  options: LaunchObservationOptions | undefined,
 ): Promise<LaunchObservation | undefined> {
   if (!localIosSimulator || !hasSimulatorBridge(binding.device)) return undefined;
   if (!observation || !input.appBundleId) return undefined;
-  return await observation.awaitObservable(binding.device, input.appBundleId, binding.signal);
+  return await observation.awaitObservable(
+    binding.device,
+    input.appBundleId,
+    binding.signal,
+    options,
+  );
 }

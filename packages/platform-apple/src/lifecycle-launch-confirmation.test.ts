@@ -2,9 +2,11 @@ import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import { AppError } from '@agent-device/kernel/errors';
 
+import { simulatorAddressFor } from './core/simctl.ts';
 import { bindAppleApplicationLifecycle } from './lifecycle.ts';
 import { platformRuntimeHostFixture } from './runtime.fixtures.ts';
-import type { LaunchObservation } from './snapshot-observability.ts';
+import { createLaunchObservationProbe, type LaunchObservation } from './snapshot-observability.ts';
+import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import { alertNotFound, CONFIRMATION, simulatorApproving } from './launch-confirmation.fixtures.ts';
 import {
   COMING_UP,
@@ -144,6 +146,93 @@ test.each([
     ]);
   },
 );
+
+type BridgeOutcome = Awaited<ReturnType<SimulatorSnapshotSource['acquire']>>;
+const BRIDGE_ANSWER = { stage: 'acquired', acquisition: {} } as unknown as BridgeOutcome;
+const bridgeFailure = (kind: 'unsupported' | 'timeout', code: string): BridgeOutcome => ({
+  stage: 'failed',
+  failure: { kind, code },
+});
+
+/** The real launch observation over an app generation whose bridge circuit is open. */
+function openCircuit(outcome: BridgeOutcome) {
+  const acquire = vi.fn(async () => outcome);
+  const observation = createLaunchObservationProbe({
+    source: { acquire, close: async () => {} },
+    resolveTarget: async () => ({
+      simulator: simulatorAddressFor(simulator),
+      runtime: 'iOS 27.1',
+      pid: 42,
+      generation: '42:launch-a',
+      targetId: 'simulator:com.example.app',
+      processStartTime: 'Sat Jan  2 07:00:00 2027',
+    }),
+    clock: { now: () => 0, sleep: async () => {} },
+    isBridgeDisabled: () => true,
+  });
+  return { acquire, observation };
+}
+
+test('a URL open the bridge answers through an open circuit reads no alert', async () => {
+  const { acquire, observation } = openCircuit(BRIDGE_ANSWER);
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    observation,
+  });
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(acquire).toHaveBeenCalledOnce();
+  expect(interactor.awaitAlert).not.toHaveBeenCalled();
+  expect(outcome.timing.postOpenObservation).toBe('observable');
+});
+
+test.each([
+  ['refuses', bridgeFailure('unsupported', 'foreground-owner-unverified')],
+  ['times out', bridgeFailure('timeout', 'bridge-request-deadline')],
+])(
+  'a URL open whose open-circuit bridge %s still answers the confirmation, without a second read',
+  async (_name, refusal) => {
+    const { acquire, observation } = openCircuit(refusal);
+    const { lifecycle, events } = launchUrlSimulator(async () => CONFIRMATION, [], {
+      observation,
+    });
+
+    const outcome = await lifecycle.openApplication(launchUrlInput());
+
+    expect(outcome.launchConfirmation).toBe('accepted');
+    expect(events).toEqual(['release', `open ${LAUNCH_URL}`, 'alert wait', 'alert accept']);
+    expect(acquire).toHaveBeenCalledOnce();
+    expect(outcome.timing.postOpenObservationFailure).toEqual({ source: 'circuit' });
+  },
+);
+
+test('a prompt iOS still owes is read even when an open-circuit bridge saw the app', async () => {
+  const { observation } = openCircuit(BRIDGE_ANSWER);
+  const { lifecycle } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    device: simulatorApproving(simulator, {}),
+    observation,
+  });
+
+  const outcome = await lifecycle.openApplication(launchUrlInput());
+
+  expect(outcome.launchConfirmation).toBe('accepted');
+});
+
+test('an open without a URL leaves an open circuit unread', async () => {
+  const { acquire, observation } = openCircuit(BRIDGE_ANSWER);
+  const { lifecycle, interactor } = launchUrlSimulator(async () => CONFIRMATION, [], {
+    observation,
+  });
+
+  const outcome = await lifecycle.openApplication({
+    ...launchUrlInput(),
+    runtimeLaunchUrl: undefined,
+  });
+
+  expect(acquire).not.toHaveBeenCalled();
+  expect(interactor.awaitAlert).not.toHaveBeenCalled();
+  expect(outcome.timing.postOpenObservationFailure).toEqual({ source: 'circuit' });
+});
 
 test.each(['ios', 'ipados'] as const)(
   'a %s simulator accepts a launch URL confirmation for the session app',
