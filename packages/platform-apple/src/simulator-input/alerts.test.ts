@@ -116,3 +116,11 @@ test('a live dialog mismatch still refuses before any dispatch', async () => {
   });
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+test('an unreadable initial alert sends no contact', async () => {
+  const request = vi.fn().mockRejectedValue(new AppError('COMMAND_FAILED', 'offline'));
+  await expect(nativeAlert('dismiss', input, signal, request)).rejects.toMatchObject({
+    details: { dispatched: 'no' },
+  });
+  expect(request.mock.calls).toEqual([[input.appBundleId]]);
+});

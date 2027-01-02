@@ -1,3 +1,4 @@
+import { readWithoutDispatch } from './owner.ts';
 import {
   classifyAlertButtonRole,
   selectRankedAlertButtonByRole,
@@ -96,7 +97,7 @@ export async function nativeAlert(
     platform: 'ios',
     signal,
     timeoutMs: input.timeoutMs,
-    capture: () => request(app),
+    capture: () => readWithoutDispatch(() => request(app)),
     findCandidate: observe,
     choose({ buttons }, role) {
       const exact =

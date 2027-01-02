@@ -122,3 +122,11 @@ test('a different process, an unreadable screen or a title change alone cannot c
     expect(tap).toHaveBeenCalledOnce();
   }
 });
+
+test('failure to read the initial navigation bar sends no contact', async () => {
+  const tap = vi.fn();
+  await expect(
+    nativeBack(app, signal, vi.fn().mockRejectedValue(new Error('offline')), tap),
+  ).rejects.toMatchObject({ details: { dispatched: 'no' } });
+  expect(tap).not.toHaveBeenCalled();
+});

@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import { AppError, discloseDispatch } from '@agent-device/kernel/errors';
 import type { Point, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { displayOwner, inside } from './owner.ts';
+import { displayOwner, inside, readWithoutDispatch } from './owner.ts';
 
 function navigation(snapshot: SnapshotResult, app: string) {
   const owner = displayOwner(snapshot, app);
@@ -72,7 +72,7 @@ export async function nativeBack(
   capture: () => Promise<SnapshotResult>,
   tap: (snapshot: SnapshotResult, button: RawSnapshotNode, point: Point) => Promise<void>,
 ) {
-  const snapshot = await capture();
+  const snapshot = await readWithoutDispatch(capture);
   const { before, button, point } = backTarget(snapshot, app);
   await tap(snapshot, button, point);
   // A title change alone is not a pop. Require the previous destination to be

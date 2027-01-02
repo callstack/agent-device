@@ -1,4 +1,3 @@
-import { requestSimulatorAlert } from './contact.ts';
 import { nativeBack } from './back.ts';
 import { bindNativeText, type NativeTextOperations } from './text.ts';
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
@@ -16,6 +15,7 @@ import { simulatorAddressFor } from '../core/simctl.ts';
 import { displayOwner, inside, refuse } from './owner.ts';
 import {
   sendSimulatorEdit,
+  requestSimulatorAlert,
   prewarmSimulatorInput,
   sendSimulatorContact,
   MAX_CONTACT_DURATION_MS,
@@ -166,10 +166,15 @@ export function bindNativeInput(
     return { app, pid, generation, point: { x: point.x, y: point.y }, hit, matched: match };
   }
 
-  async function prove(app: string | undefined, point: Point, readSignal: AbortSignal) {
+  async function prove(
+    app: string | undefined,
+    point: Point,
+    readSignal: AbortSignal,
+    prior?: SnapshotResult,
+  ) {
     if (!app || app === 'com.apple.springboard') refuse('an app session is required');
     try {
-      return await receiver(app, point, readSignal);
+      return await receiver(app, point, readSignal, prior);
     } catch (error) {
       if (error instanceof AppError && typeof error.details?.proofFailure === 'string')
         refuse('unable to verify the foreground app', error.details.proofFailure);
@@ -242,7 +247,7 @@ export function bindNativeInput(
           signal,
           () => capture(app),
           async (snapshot, button, point) => {
-            const proof = await receiver(app, point, signal, snapshot);
+            const proof = await prove(app, point, signal, snapshot);
             if (proof.matched !== button) refuse('back button is covered');
             await dispatchPress(proof, 20);
           },
@@ -260,7 +265,7 @@ export function bindNativeInput(
         return capture(app, readSignal);
       },
       receiver: async (app, point, snapshot) => {
-        const proof = await receiver(app, point, signal, snapshot);
+        const proof = await prove(app, point, signal, snapshot);
         return { node: proof.matched, press: (ms) => dispatchPress(proof, ms) };
       },
       send: (expectedPid, plan, field, generation) =>
