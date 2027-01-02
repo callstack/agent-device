@@ -80,6 +80,7 @@ import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import {
   applyNativeOnlyOperationFacts,
   isNativeOnlyIosSimulator,
+  supportsNativePress,
   NATIVE_ONLY_SCREENSHOT_BACKENDS,
 } from './simulator-native-only.ts';
 
@@ -191,6 +192,7 @@ function appInventoryFacts(device: DeviceInfo) {
 export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformRuntimeOwner {
   const appLogs = createAppleAppLogRuntime(host);
   const snapshotRoute = createAppleSnapshotRoute(host);
+  const inputLifetime = new AbortController();
   const display = createSimulatorDisplayRuntime();
   // A daemon setting, read on the first macOS device and kept for the owner's lifetime so facts and
   // bindings agree on it. Other Apple devices never read it, so a bad value cannot fail them.
@@ -270,6 +272,16 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
     bind: async (request) => {
       const logs = await appLogs.bind(request);
       const facts = await inspectFacts(request.device);
+      const nativePress =
+        supportsNativePress(request.device) &&
+        (facts.operations.tapPoint.available || facts.operations.readTouchReceiver?.available)
+          ? (await import('./simulator-input/bind.ts')).bindNativePress(
+              request.device,
+              request.scope.signal,
+              snapshotRoute,
+              inputLifetime.signal,
+            )
+          : undefined;
       const recordingFacts = facts.operations.screenRecordingStart;
       // Typed on its own so the operations literal below stays within what tsc can represent.
       const appStateOperations: Partial<AppStateRuntimeOperations> = whenAdmitted(
@@ -297,10 +309,12 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       const touchReceiverOperations: Partial<SelectorObservationRuntimeOperations> = whenAdmitted(
         facts.operations.readTouchReceiver,
         () =>
-          bindAppleReadTouchReceiverRuntime({
-            device: request.device,
-            signal: request.scope.signal,
-          }),
+          nativePress
+            ? { readTouchReceiver: nativePress.readTouchReceiver }
+            : bindAppleReadTouchReceiverRuntime({
+                device: request.device,
+                signal: request.scope.signal,
+              }),
       );
       const nativeAuditOperations: Partial<AccessibilityAuditRuntimeOperations> = whenAdmitted(
         facts.operations.accessibilityAudit,
@@ -417,14 +431,16 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
           }),
         ),
         ...whenAdmitted(facts.operations.tapPoint, () =>
-          bindLocalTouchInteractor({
-            device: request.device,
-            signal: request.scope.signal,
-            resolveInteractor: host.localInteractors.resolve,
-            facts: facts.operations,
-            pause: async (milliseconds) =>
-              await host.clock.sleep(milliseconds, request.scope.signal),
-          }),
+          nativePress
+            ? { tapPoint: nativePress.tapPoint }
+            : bindLocalTouchInteractor({
+                device: request.device,
+                signal: request.scope.signal,
+                resolveInteractor: host.localInteractors.resolve,
+                facts: facts.operations,
+                pause: async (milliseconds) =>
+                  await host.clock.sleep(milliseconds, request.scope.signal),
+              }),
         ),
         ...whenAdmitted(facts.operations.readTextAtPoint, () =>
           bindElementTextRuntime({
@@ -513,6 +529,7 @@ export function createApplePlatformRuntime(host: PlatformRuntimeHost): PlatformR
       }) satisfies DeviceBinding<PlatformRuntimeOperations>;
     },
     shutdown: async () => {
+      inputLifetime.abort();
       await Promise.all([appLogs.shutdown(), snapshotRoute.shutdown(), display.close()]);
     },
   });

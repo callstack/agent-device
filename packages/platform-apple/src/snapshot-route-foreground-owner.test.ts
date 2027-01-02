@@ -2,6 +2,8 @@ import { expect, test, vi } from 'vitest';
 import { SnapshotSourceError } from '@agent-device/capture-kit/snapshot-source-channel';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
 import { IOS_SYSTEM_SURFACE_HOSTS } from '@agent-device/contracts/ios-system-surface';
+import { bindNativePress } from './simulator-input/bind.ts';
+import { sendSimulatorContact } from './simulator-input/contact.ts';
 import { createAppleSnapshotRoute } from './snapshot-route.ts';
 import type { SimulatorSnapshotSource } from './snapshot-source-facade.ts';
 import type { SimulatorSnapshotTarget } from './snapshot-target.ts';
@@ -171,5 +173,74 @@ test('a route source without an owner reader refuses the owner capture', async (
   await expect(route.captureForegroundOwner(ios, attachInput, signal())).rejects.toMatchObject(
     refusedFor('no-simulator-bridge'),
   );
+  expect(source.acquire).not.toHaveBeenCalled();
+});
+
+vi.mock('./simulator-input/contact.ts', () => ({
+  MAX_CONTACT_DURATION_MS: 10000,
+  prewarmSimulatorInput: vi.fn(async () => {}),
+  sendSimulatorContact: vi.fn(),
+}));
+
+const namedPress = { options: { appBundleId: 'com.example.app', raw: true } } as const;
+
+test('a named press checks the live owner and target without reverse app discovery', async () => {
+  appsForPid.mockClear();
+  const { route, source } = routeWith(fullScreenOwner);
+  const result = await route.captureForegroundOwner(ios, namedPress, signal());
+  expect(result.foregroundOwnerApp).toEqual({ bundleId: namedPress.options.appBundleId });
+  expect(appsForPid).not.toHaveBeenCalled();
+  expect(source.readForegroundOwner).toHaveBeenCalledTimes(1);
+  expect(source.acquire).toHaveBeenCalledWith(
+    expect.objectContaining({
+      target,
+      requireFullScreenWindow: true,
+      surfaceHostExecutables: IOS_SYSTEM_SURFACE_HOSTS.map((host) => host.processExecutable),
+    }),
+  );
+});
+
+test('a named press cannot substitute a different foreground process', async () => {
+  const { route, source } = routeWith(async () => ({ pid: 84, windowGeometry: 'fullScreen' }));
+  await expect(route.captureForegroundOwner(ios, namedPress, signal())).rejects.toMatchObject(
+    refusedFor('foreground-owner-changed'),
+  );
+  const press = bindNativePress(ios, signal(), route, signal());
+  await expect(
+    press.tapPoint({
+      appBundleId: namedPress.options.appBundleId,
+      point: { x: 20, y: 40 },
+      options: {
+        button: 'primary',
+        count: 1,
+        intervalMs: 0,
+        holdMs: 0,
+        jitterPx: 0,
+        doubleTap: false,
+        tapOrigin: 'coordinate',
+      },
+    }),
+  ).rejects.toMatchObject({
+    details: {
+      reason: 'simulator_press_unproven',
+      dispatched: 'no',
+      proofFailure: 'foreground-owner-changed',
+    },
+  });
+  expect(source.acquire).not.toHaveBeenCalled();
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+});
+
+test.each([
+  'com.apple.springboard',
+  'com.callstack.agentdevice.runner.xctrunner',
+  IOS_SYSTEM_SURFACE_HOSTS[0]!.bundleId,
+  'com.example.app[launch-a]',
+  '',
+])('a named press cannot target %j as the app', async (appBundleId) => {
+  const { route, source } = routeWith(fullScreenOwner);
+  await expect(
+    route.captureForegroundOwner(ios, { options: { appBundleId } }, signal()),
+  ).rejects.toMatchObject(refusedFor('foreground-owner-not-an-app'));
   expect(source.acquire).not.toHaveBeenCalled();
 });

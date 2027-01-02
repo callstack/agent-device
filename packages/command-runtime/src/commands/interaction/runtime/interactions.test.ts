@@ -963,3 +963,33 @@ test('runtime press plan names the refused key and the pending keys when a membe
   );
   assert.equal(taps.length, 2);
 });
+
+test('a selector capture failure before admission reports no dispatch and retains its reason', async () => {
+  const device = createInteractionDevice(selectorSnapshot(), {
+    captureSnapshot: async () => {
+      throw new AppError('COMMAND_FAILED', 'capture refused', {
+        reason: 'native_only_simulator_snapshot_refused',
+      });
+    },
+    tap: async () => assert.fail('tap must not run'),
+  });
+  await assert.rejects(
+    device.interactions.press(selector('label=Continue'), { session: 'default' }),
+    {
+      details: { reason: 'native_only_simulator_snapshot_refused', dispatched: 'no' },
+    },
+  );
+});
+
+test('a tap failure after admission is not reclassified as a safe retry', async () => {
+  const error = new AppError('COMMAND_FAILED', 'missing receipt');
+  const device = createInteractionDevice(selectorSnapshot(), {
+    tap: async () => {
+      throw error;
+    },
+  });
+  await assert.rejects(
+    device.interactions.press({ kind: 'point', x: 10, y: 15 }),
+    (failure) => failure === error && error.details?.dispatched === undefined,
+  );
+});

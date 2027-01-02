@@ -8,7 +8,11 @@ import {
 import type { RuntimeOperationName } from '@agent-device/contracts/runtime-operation-names';
 import type { ScreenshotCaptureCapabilities } from '@agent-device/contracts/screenshot-runtime';
 import { isEnvTruthy } from '@agent-device/host-kit/retry';
-import { isHandheldAppleSimulator, type DeviceInfo } from '@agent-device/kernel/device';
+import {
+  isHandheldAppleSimulator,
+  resolveDeviceAppleOs,
+  type DeviceInfo,
+} from '@agent-device/kernel/device';
 import { AppError, type ReasonTable } from '@agent-device/kernel/errors';
 import { getAppleRunnerHostEnvironment } from './core/runner-owner-state.ts';
 import { hasScopedAppleToolProvider } from './core/tool-provider.ts';
@@ -75,16 +79,23 @@ export function assertLocalRunnerPermitted(device: DeviceInfo): void {
   );
 }
 
+export function supportsNativePress(device: DeviceInfo): boolean {
+  return isNativeOnlyIosSimulator(device) && resolveDeviceAppleOs(device) === 'ios';
+}
+
 /** Refuses at admission every operation that only the runner serves. */
 export function applyNativeOnlyOperationFacts<T extends Record<string, RuntimeOperationFact>>(
   device: DeviceInfo,
   operations: T,
 ): T {
   if (!isNativeOnlyIosSimulator(device)) return operations;
+  const nativePress = supportsNativePress(device);
   return Object.fromEntries(
     Object.entries(operations).map(([operation, fact]) => [
       operation,
-      fact.available && appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner'
+      fact.available &&
+      appleSimulatorOperationHost(operation as RuntimeOperationName) === 'runner' &&
+      !(nativePress && (operation === 'tapPoint' || operation === 'readTouchReceiver'))
         ? RUNNER_OPERATION_REFUSED
         : fact,
     ]),

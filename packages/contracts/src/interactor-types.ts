@@ -105,6 +105,8 @@ export type CoordinateTapTextInputEvidence = Readonly<{
 }>;
 
 export type PressPointOptions = Readonly<{
+  /** Absence of a receiver probe is not evidence that the caller supplied coordinates. */
+  tapOrigin?: 'coordinate' | 'ref-plan';
   button: 'primary' | 'secondary' | 'middle';
   count: number;
   intervalMs: number;

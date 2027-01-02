@@ -95,7 +95,7 @@ export function attachSnapshotViewportEvidence<T extends object>(
   return attachSnapshotPrivateEvidence(owner, { viewport });
 }
 
-function readSnapshotViewportEvidence(
+export function readSnapshotViewportEvidence(
   owner: object | null | undefined,
 ): IosViewportEvidence | undefined {
   return owner ? privateEvidenceBySnapshotObject.get(owner)?.viewport : undefined;

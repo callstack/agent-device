@@ -244,26 +244,36 @@ async function awaitRest(
   }
 }
 
+type ReceiverCheck = ResolvedElementTarget & { toggleOwner?: SnapshotNode };
+
 type ResolvedElementTarget = Exclude<ResolvedInteractionTarget, { kind: 'point' }>;
 
 /**
- * What the touch receiver read has to confirm. The switch inside a SwiftUI Toggle has no name, and
- * neither has anything above it, so a read there cannot tell one Toggle from another. The Toggle is
- * read at its own point by name first, then the switch at the tap point by place.
+ * An unnamed inner switch cannot identify its Toggle. Check the owner at its own point
+ * before checking the switch at the tap point.
  */
 function receiversToConfirm(
   resolved: ResolvedInteractionTarget,
   tap: boolean | undefined,
-): ResolvedInteractionTarget[] {
-  if (!tap || resolved.kind === 'point' || !resolved.node || !resolved.preAction) return [resolved];
+): ReceiverCheck[] {
+  if (resolved.kind === 'point') return [];
+  if (!tap || !resolved.node || !resolved.preAction) return [resolved];
   const innerSwitch = innerSwitchOf(resolved.node);
   if (!innerSwitch) return [resolved];
   const own = resolveVisibleTouchPoint(resolved.node, resolved.preAction.nodes);
   if (own.kind !== 'resolved') return [resolved];
   return [
     { ...resolved, point: own.point },
-    { ...resolved, node: innerSwitch },
+    { ...resolved, node: innerSwitch, toggleOwner: resolved.node },
   ];
+}
+
+function receiverParent(resolved: ReceiverCheck, node: SnapshotNode) {
+  const parent =
+    (node.type === 'Button' || node.type === 'Link') && node.parentIndex !== undefined
+      ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
+      : undefined;
+  return parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? parent : undefined;
 }
 
 /**
@@ -275,7 +285,7 @@ async function refuseUnreachedTarget(
   runtime: AgentDeviceRuntime,
   options: AdmissionOptions,
   action: ResolveInteractionTargetParams['action'],
-  resolved: ResolvedInteractionTarget,
+  resolved: ReceiverCheck,
   read: <T>(
     read: (signal: AbortSignal | undefined) => Promise<T>,
     until?: 'deadline',
@@ -283,25 +293,35 @@ async function refuseUnreachedTarget(
 ): Promise<void> {
   const probe = runtime.backend.probeTouchReceiver;
   if (options.allowNonHittableCoordinateFallback === true || !probe) return;
-  if (resolved.kind === 'point') return;
   const { node, point } = resolved;
   const rect = node?.rect;
   if (!node || !rect || !point) return;
-  const parent =
-    (node.type === 'Button' || node.type === 'Link') && node.parentIndex !== undefined
-      ? resolved.preAction?.nodes.find((candidate) => candidate.index === node.parentIndex)
-      : undefined;
+  const parent = receiverParent(resolved, node);
   const verdict = await read(
     (signal) =>
       probe.call(runtime.backend, toBackendContext(runtime, { ...options, signal }), {
         node: { ...node, rect },
-        ...(parent?.type === 'StaticText' || parent?.type === 'PopUpButton' ? { parent } : {}),
+        ...(parent ? { parent } : {}),
         point,
       }),
     'deadline',
   );
   if (verdict.kind === 'target' || verdict.kind === 'inapplicable') return;
   if (verdict.kind === 'other') {
+    // AXRuntime can report the enclosing SwiftUI Toggle at both points.
+    // Only the second check has an owner, already checked at the row point.
+    const { toggleOwner } = resolved;
+    const { receiver } = verdict;
+    if (
+      verdict.innerSwitchVerified &&
+      toggleOwner &&
+      toggleOwner.identifier?.trim() &&
+      receiver.type === 'Switch' &&
+      receiver.identifier?.replaceAll(/\s+/g, ' ').trim() ===
+        toggleOwner.identifier.replaceAll(/\s+/g, ' ').trim() &&
+      areCapturedRectsAtSamePosition(receiver.rect, toggleOwner.rect)
+    )
+      return;
     const error = otherReceiverRefusal(resolved, node, point, action, verdict.receiver);
     if (error) throw error;
     return;
@@ -394,7 +414,7 @@ function unconfirmedReceiverRefusal(
     node,
     INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
     'could not be confirmed as the element a tap would reach.',
-    `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
+    `${recovery} If it refuses again, inspect with screenshot.`,
   );
 }
 

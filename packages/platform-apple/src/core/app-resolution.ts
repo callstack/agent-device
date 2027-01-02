@@ -179,6 +179,16 @@ export async function detectSoleRunningIosSimulatorApp(
   }
 }
 
+export function isSimulatorAppOwner(bundleId: string): boolean {
+  return (
+    !!bundleId &&
+    !/[\s[]/.test(bundleId) &&
+    bundleId !== 'com.apple.springboard' &&
+    !bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX) &&
+    !iosSystemSurfaceHost(bundleId)
+  );
+}
+
 /**
  * The installed apps whose running process is `pid` on a booted simulator: the apps a
  * foreground-owner read could have named. The automation runner and registered system-surface hosts
@@ -198,8 +208,7 @@ export async function listRunningIosSimulatorAppsForPid(
   const owners = new Set<string>();
   for (const job of jobs) {
     if (job.pid !== pid || !installed.has(job.bundleId)) continue;
-    if (job.bundleId.startsWith(AGENT_DEVICE_RUNNER_BUNDLE_PREFIX)) continue;
-    if (iosSystemSurfaceHost(job.bundleId)) continue;
+    if (!isSimulatorAppOwner(job.bundleId)) continue;
     owners.add(job.bundleId);
   }
   return [...owners];

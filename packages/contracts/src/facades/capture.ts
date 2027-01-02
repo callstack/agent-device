@@ -87,6 +87,7 @@ export type {
 export {
   assertSnapshotScreenOrigin,
   attachSnapshotViewportEvidence,
+  readSnapshotViewportEvidence,
   copySnapshotViewportEvidence,
   attachSnapshotCompleteTree,
   readSnapshotCompleteTree,

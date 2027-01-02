@@ -62,3 +62,13 @@ test.each([
     (error: unknown) => (error as { failureCode?: string }).failureCode === failureCode,
   );
 });
+
+test('only an explicit positive touch receiver match authorizes a press', () => {
+  for (const value of [undefined, null, false, 1, 'true', true, 'element', 'innerSwitch']) {
+    const hit = { ...envelope.hit, touchMatch: value };
+    assert.equal(
+      acceptNativeAxHit({ ...envelope, hit }, expected, limits)?.touchMatch,
+      value === 'element' || value === 'innerSwitch' ? value : undefined,
+    );
+  }
+});

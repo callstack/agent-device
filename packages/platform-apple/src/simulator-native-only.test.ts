@@ -89,10 +89,9 @@ const bindRuntime = async (device: DeviceInfo) =>
 test('operations that need the runner are refused at admission and left unbound', async () => {
   const { facts, operations } = await bindRuntime(ios);
   for (const refused of [
-    'tapPoint',
+    'querySelector',
     'typeText',
     'performGesturePlan',
-    'querySelector',
     'readTextAtPoint',
     'readAlert',
     'keyboardStatus',
@@ -110,6 +109,8 @@ test('operations that need the runner are refused at admission and left unbound'
     expect(operations[refused], refused).toBeUndefined();
   }
   for (const served of [
+    'tapPoint',
+    'readTouchReceiver',
     'openApplication',
     'closeApplication',
     'captureSnapshot',
@@ -121,6 +122,14 @@ test('operations that need the runner are refused at admission and left unbound'
   ] as const) {
     expect(facts.operations[served], served).toMatchObject({ available: true });
     expect(operations[served], served).toBeTypeOf('function');
+  }
+});
+
+test('iPad stays read-only even when the iPhone can press', async () => {
+  const { operations, facts } = await bindRuntime(ipad);
+  for (const key of ['tapPoint', 'readTouchReceiver'] as const) {
+    expect(facts.operations[key]).toMatchObject({ available: false });
+    expect(operations[key]).toBeUndefined();
   }
 });
 

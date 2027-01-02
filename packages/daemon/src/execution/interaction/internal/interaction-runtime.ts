@@ -326,6 +326,9 @@ function touchBackendMembers(
           return run(() =>
             tapPoint(point, {
               ...flags,
+              ...(options?.tapOrigin && !flags?.maestro?.allowNonHittableCoordinateFallback
+                ? { tapOrigin: options.tapOrigin }
+                : {}),
               ...(evidence ? { coordinateTapTextInputEvidence: evidence } : {}),
             }),
           );

@@ -533,7 +533,11 @@ async function dispatchTap(
   return await backendOperation(config.backend.tap?.bind(config.backend))(
     context(config, options),
     requirePointOf(resolved),
-    { ...tapOptions, ...(pointObservation ? { pointObservation } : {}) },
+    {
+      ...tapOptions,
+      ...(resolved.kind === 'point' ? { tapOrigin: 'coordinate' as const } : {}),
+      ...(pointObservation ? { pointObservation } : {}),
+    },
   );
 }
 

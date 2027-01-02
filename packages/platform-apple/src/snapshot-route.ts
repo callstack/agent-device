@@ -31,9 +31,10 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 export type AppleSnapshotRoute = LaunchObservationPort &
   Omit<SnapshotRouter, 'isBridgeDisabled'> &
   Readonly<{
+    hitTest?: SimulatorSnapshotSource['hitTest'];
     /**
-     * Captures the app the bridge names as the screen's owner, under foreground-owner proof, and
-     * reports it as `foregroundOwnerApp`. Never activates; anything unproven refuses.
+     * Captures a named app or discovers it from the foreground PID on attach.
+     * Requires proof of screen ownership without activating the app or using a fallback.
      */
     captureForegroundOwner(
       device: DeviceInfo,
@@ -116,6 +117,7 @@ export function createAppleSnapshotRoute(
   return Object.freeze({
     awaitObservable: observation.awaitObservable,
     capture: router.capture,
+    hitTest: source.hitTest,
     captureForegroundOwner: async (device, input, signal) => {
       // Loaded only by the attach path, so ordinary snapshot routing evaluates none of it.
       const { captureForegroundOwner } = await import('./snapshot-foreground-owner.ts');
