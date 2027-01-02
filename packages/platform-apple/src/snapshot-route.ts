@@ -153,7 +153,10 @@ export function createAppleSnapshotRoute(
       const sample = launch;
       clearLaunch();
       if (!sample || sample.target.simulator.udid !== device.id) return;
-      const current = await targets.resolveTarget(device, app, signal);
+      const current = await targets.resolveTarget(device, app, signal).catch(() => {
+        signal.throwIfAborted();
+        return undefined;
+      });
       if (current === sample.target && performance.now() - sample.at < maxAgeMs)
         return sample.result;
     },

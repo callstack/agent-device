@@ -87,6 +87,7 @@ export function bindAppleSnapshotRuntime(
     if (
       nativeOnly &&
       input.firstScreenBaseline &&
+      options?.interactiveOnly === true &&
       options?.appBundleId &&
       !options.raw &&
       !options.scope &&

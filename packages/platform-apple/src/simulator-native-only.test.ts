@@ -493,7 +493,7 @@ test('only the first comparison can use the complete launch tree, never the live
     route,
   );
   await route.awaitObservable(ios, input.options.appBundleId, signal);
-  const press = input;
+  const press = { options: { ...input.options, interactiveOnly: true } };
   const baseline = { ...press, firstScreenBaseline: true } as const;
   await captureSnapshot(baseline);
 
@@ -506,6 +506,41 @@ test('only the first comparison can use the complete launch tree, never the live
   expect(source.acquire).toHaveBeenCalledTimes(5);
   await route.shutdown();
 });
+
+test.each([true, false])(
+  'capture uses the live route when the sample cannot serve the request (interactive %s)',
+  async (interactiveOnly) => {
+    const host = bridgePresentingHost();
+    const source = sourceReturning(bridgeAcquisition());
+    let pending = false;
+    const resolveTarget = vi.fn(async () => {
+      if (pending) {
+        pending = false;
+        throw new Error('simulator-target-discovery-pending');
+      }
+      return target;
+    });
+    const route = createAppleSnapshotRoute(host, {
+      source,
+      targets: targetsResolvedBy(resolveTarget),
+    });
+    const signal = new AbortController().signal;
+    const { captureSnapshot } = bindAppleSnapshotRuntime(
+      host,
+      { device: ios, signal, appBackend: 'xctest' },
+      route,
+    );
+    await route.awaitObservable(ios, input.options.appBundleId, signal);
+    pending = interactiveOnly;
+    await captureSnapshot({
+      firstScreenBaseline: true,
+      options: { ...input.options, interactiveOnly },
+    });
+    expect(source.acquire).toHaveBeenCalledTimes(2);
+    expect(resolveTarget).toHaveBeenCalledTimes(interactiveOnly ? 3 : 2);
+    await route.shutdown();
+  },
+);
 
 test.each(['truncated', 'expired', 'replaced', 'different-generation', 'cancelled'] as const)(
   'launch baseline rejects %s evidence',
