@@ -356,7 +356,7 @@ extension RunnerTests {
   struct TextEntryReader {
     private(set) var target: TextEntryTarget
 #if os(iOS) && targetEnvironment(simulator)
-    var simulatorField: RunnerSimulatorField?
+    var simulatorEdits: SimulatorFieldEdits?
 #endif
     var focusedClear: (keyName: String, passes: Int)?
     private var lastRead: ResolvedTextEntryInput?
@@ -521,9 +521,9 @@ extension RunnerTests {
     // Skip the clear only for confirmed empty text. A masked or unknown value still needs it.
     guard let clear = try reader.inputForClear(using: self), clear.value != .empty else { return nil }
 #if os(iOS) && targetEnvironment(simulator)
-    if let field = reader.simulatorField {
+    if let edits = reader.simulatorEdits {
       guard case .text(let value) = clear.value else { return .clearNotObserved }
-      return try clearSimulatorField(field, value: value, reader: &reader)
+      return try clearSimulatorField(edits, value: value, reader: &reader)
     }
 #endif
     let input = clear.input
@@ -711,16 +711,31 @@ extension RunnerTests {
   }
 
 #if os(iOS) && targetEnvironment(simulator)
-  private func clearSimulatorField(
-    _ field: RunnerSimulatorField, value: String, reader: inout TextEntryReader
-  ) throws -> TextEntryFailure? {
-    var failure: NSString?
-    guard let keyboard = RunnerSimulatorKeyboard.prepare(failure: &failure) else {
-      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_CLEAR route=simulator-field-edits unavailable=%@", failure ?? "unknown")
-      return .clearNotObserved
+  struct SimulatorFieldEdits {
+    let field: RunnerSimulatorField
+    let keyboard: RunnerSimulatorKeyboard
+  }
+
+  /// Everything the field-edit route needs, or nil with the reason logged. Sends nothing, so the
+  /// caller can still choose the XCTest route.
+  static func simulatorFieldEdits(
+    prepare: (AutoreleasingUnsafeMutablePointer<NSString?>) -> RunnerSimulatorKeyboard? = RunnerSimulatorKeyboard.prepare(failure:),
+    bind: () -> RunnerSimulatorField?
+  ) -> SimulatorFieldEdits? {
+    var failure: NSString? = "the focused field could not be bound"
+    guard let field = bind(), let keyboard = prepare(&failure) else {
+      NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits outcome=unavailable reason=%@", failure ?? "unknown")
+      return nil
     }
+    NSLog("AGENT_DEVICE_RUNNER_TEXT_ENTRY_ROUTE route=simulator-field-edits")
+    return SimulatorFieldEdits(field: field, keyboard: keyboard)
+  }
+
+  private func clearSimulatorField(
+    _ edits: SimulatorFieldEdits, value: String, reader: inout TextEntryReader
+  ) throws -> TextEntryFailure? {
     reader.focusedClear = ("simulator-field-edits", 1)
-    guard reader.dispatch({ field.select(value) && keyboard.pressDelete() == nil }) else {
+    guard reader.dispatch({ edits.field.select(value) && edits.keyboard.pressDelete() == nil }) else {
       return .clearNotObserved
     }
     let first = textValueRead(for: try inputForTextPost(&reader)?.attributes, treatingPlaceholderAsEmpty: true)

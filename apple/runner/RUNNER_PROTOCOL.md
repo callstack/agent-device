@@ -289,12 +289,23 @@ agent-device version, and a configured `iosXctestrunFile` must be too, so no pee
 It is a lifecycle read, so the activation preflight is skipped and the state reported is the one
 the app is in, not the one a repair would leave.
 
-With `simulatorFieldEdits: true`, an eligible simulator replacement binds the focused AX element
-to the XCTest snapshot by process, element hash and element ID. It verifies the full UTF-16
-selection before one HID Delete. A missing keyboard service or an unconfirmed clear stops the
-replacement. The runner checks the original responder before each grapheme and calls
-`insertText:` on it. It keeps the warmup read and replacement verification. No failed edit
-switches to XCTest. See ADR 0011 for eligibility.
+With `simulatorFieldEdits: true`, the runner edits the field directly when all of these are true before the first edit:
+
+- The simulator runs iOS 27.1 or later.
+- The replacement is 1 to 64 UTF-16 units, has no control characters and no typing delay. Joined emoji contain a format character that counts as one.
+- The target is a `textField` with an identifier and keyboard focus.
+- The field is empty or its text is readable. Text that equals the placeholder does not qualify.
+- The focused AX element binds to the XCTest snapshot by process, element hash and element ID.
+- The simulator has a usable keyboard HID service. An attached viewer can occupy it.
+
+If one is false, the runner keeps the XCTest route. If the binding or the keyboard is missing, `runner.log` has
+`route=simulator-field-edits outcome=unavailable` and the reason. After the first edit the route does not change.
+
+The runner verifies the full UTF-16 selection before one HID Delete. If the field does not read empty
+after it, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and inserts nothing. This includes a field that
+puts its own text into an empty value, such as `$0.00`: no read before the Delete can show that.
+The runner checks the original responder before each grapheme and calls `insertText:` on it.
+It keeps the warmup read and replacement verification.
 
 By default on an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
 If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.

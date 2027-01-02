@@ -9,6 +9,14 @@ extension RunnerTests {
     XCTAssertEqual(events, ["select", "delete"])
   }
 
+  func testFieldEditsNeedABoundFieldAndAKeyboard() {
+    XCTAssertNil(Self.simulatorFieldEdits(prepare: { _ in XCTFail("no field to edit"); return nil }, bind: { nil }))
+    var prepared = 0
+    let edits = Self.simulatorFieldEdits(prepare: { _ in prepared += 1; return nil }, bind: { RunnerSimulatorField() })
+    XCTAssertNil(edits)
+    XCTAssertEqual(prepared, 1)
+  }
+
   /// Before iOS 27 a HID Delete that ends the entry leaves the software keyboard hidden.
   func testAClearThatEndsTheEntryDeletesThroughXCTestBeforeIOS27() {
     var prepared = 0

@@ -484,16 +484,12 @@ Rejected: setting the value through accessibility (#5351). It skips UIKit's edit
 
 #### Opt-in simulator field edits (experiment, 2027-01)
 
-A daemon started with `AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS=1` can request field edits on iOS simulators from 27.1.
-Only a focused, readable `textField` with an identifier and an unambiguous initial value qualifies.
-The replacement must be nonempty, at most 64 UTF-16 units, without control characters or a delay.
-Other requests retain the existing plan.
-The experiment verifies the selection on the original responder and sends one HID Delete for nonempty fields.
-It stops if the clear cannot be confirmed.
-It sends one composed character per `insertText:` call, checking the same responder each time, and keeps the existing warmup and final value observation.
-A single insertion can fail on a delegate that accepts only one character per edit.
+A daemon started with `AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS=1` can edit a focused simulator field through private accessibility APIs and one HID Delete.
+`RUNNER_PROTOCOL.md` owns the conditions. The runner checks all of them before the first edit and keeps the XCTest route if one is missing. After the first edit the route never changes.
+It inserts one composed character at a time, because a delegate can refuse a longer insertion.
 This route avoids the keyboard dismissal caused by XCTest key records and never touches the clipboard.
 It remains opt-in because range selection can bypass an app's `selectAll:` override and text edits do not produce physical key events.
+SwiftUI also drops `onChange(of:)` calls when two characters land in one frame, so a verified fill can leave the app with a stale value.
 
 #### No XCUICoordinate fallback (amendment, 2026-12)
 

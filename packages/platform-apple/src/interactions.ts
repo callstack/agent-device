@@ -24,6 +24,7 @@ import {
   normalizeAppleScrollResultWithResolvedFrame,
   scrollRunnerFields,
 } from '@agent-device/contracts/scroll-gesture';
+import { isEnvTruthy } from '@agent-device/host-kit/retry';
 import { assertAppleMultiTouchSupported } from './multitouch-support.ts';
 import { appleSplitViewRunnerPlan, requireAppleSplitViewPanel } from './foldable/split-view.ts';
 import {
@@ -168,7 +169,7 @@ export function iosRunnerOverrides(
             text,
             delayMs,
             textEntryMode: 'replace',
-            ...(env.AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS === '1' &&
+            ...(isEnvTruthy(env.AGENT_DEVICE_IOS_SIMULATOR_FIELD_EDITS) &&
             isHandheldAppleSimulator(device)
               ? { simulatorFieldEdits: true }
               : {}),
