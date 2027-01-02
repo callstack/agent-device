@@ -42,7 +42,7 @@ extension RunnerTests {
     let treeSliceBudget = treeCaptureSliceBudgetOverride ?? treeCaptureSliceBudget
     let slice = min(treeSliceBudget, max(0.5, captureDeadline.timeIntervalSinceNow))
     let rootReadStartedAt = Date()
-    guard let rootSnapshot = try captureSnapshotRootBounded(app, panel: litPanelSurface?.geometry, sliceSeconds: slice) else {
+    guard let rootSnapshot = try captureSnapshotRootBounded(app, litDisplayID: litPanelSurface?.displayID, sliceSeconds: slice) else {
       return nil
     }
     let rootReadDuration = Date().timeIntervalSince(rootReadStartedAt)
@@ -88,18 +88,18 @@ extension RunnerTests {
   /// (#1105/#1122).
   private func captureSnapshotRootBounded(
     _ element: XCUIElement,
-    panel: SurfaceGeometry?,
+    litDisplayID: UInt?,
     sliceSeconds: TimeInterval
   ) throws -> XCUIElementSnapshot? {
     if Thread.isMainThread {
-      return try captureSnapshotRoot(element, panel: panel)
+      return try captureSnapshotRoot(element, litDisplayID: litDisplayID)
     }
     return try runMainThreadWork(
       "tree_capture",
       timeout: sliceSeconds,
       timeoutError: treeCaptureTimeoutError(sliceSeconds: sliceSeconds)
     ) {
-      try self.captureSnapshotRoot(element, panel: panel)
+      try self.captureSnapshotRoot(element, litDisplayID: litDisplayID)
     }
   }
 
@@ -123,10 +123,11 @@ extension RunnerTests {
     }
   }
 
-  // On a scaled panel, snapshot() can stop at empty wrappers. The application
+  // On a scaled panel, snapshot() can stop at empty wrappers.
+  // A full-panel keyboard can mask that scaling. The application
   // query materializes the live window subtrees with display IDs and screen frames.
-  static func windowedPanelQuery(_ element: XCUIElement, panel: SurfaceGeometry?) -> XCUIElementQuery? {
-    guard let panel, panel.windowOnScreen.rect != panel.digitizerBasis.rect,
+  static func litPanelQuery(_ element: XCUIElement, litDisplayID: UInt?) -> XCUIElementQuery? {
+    guard litDisplayID != nil,
           element.responds(to: NSSelectorFromString("query")) else { return nil }
     return element.value(forKey: "query") as? XCUIElementQuery
   }
@@ -141,12 +142,12 @@ extension RunnerTests {
     return matches.count == 1 ? application : nil
   }
 
-  private func captureSnapshotRoot(_ element: XCUIElement, panel: SurfaceGeometry?) throws -> XCUIElementSnapshot? {
+  private func captureSnapshotRoot(_ element: XCUIElement, litDisplayID: UInt?) throws -> XCUIElementSnapshot? {
     var rootSnapshot: XCUIElementSnapshot?
     var swiftErrorMessage: String?
     let exceptionMessage = RunnerObjCExceptionCatcher.catchException({
       do {
-        if let query = Self.windowedPanelQuery(element, panel: panel) {
+        if let query = Self.litPanelQuery(element, litDisplayID: litDisplayID) {
           rootSnapshot = Self.applicationRoot(from: query)
         } else {
           rootSnapshot = try element.snapshot()

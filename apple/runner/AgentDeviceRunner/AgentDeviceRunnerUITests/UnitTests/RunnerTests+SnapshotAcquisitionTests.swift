@@ -40,17 +40,11 @@ final class ElementAttributesFixture: NSObject, XCUIElementSnapshot {
 extension RunnerTests {
 #if os(iOS) && targetEnvironment(simulator)
   @MainActor
-  func testWindowedPanelQueryPreservesTheApplicationTreeAndWindowDisplay() throws {
+  func testLitPanelQueryPreservesTheApplicationTreeAndWindowDisplay() throws {
     let field = try launchTextEntryWitness()
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
-    let size = CGSize(width: 466, height: 678)
-    func panel(width: CGFloat) -> SurfaceGeometry {
-      SurfaceGeometry(windowOnScreen: SurfaceRect(CGRect(x: 0, y: 0, width: width, height: size.height)),
-                      panelNativeSize: size, orientation: 1)
-    }
-    XCTAssertNil(Self.windowedPanelQuery(app, panel: nil))
-    XCTAssertNil(Self.windowedPanelQuery(app, panel: panel(width: size.width)))
-    let query = try XCTUnwrap(Self.windowedPanelQuery(app, panel: panel(width: 381)))
+    XCTAssertNil(Self.litPanelQuery(app, litDisplayID: nil))
+    let query = try XCTUnwrap(Self.litPanelQuery(app, litDisplayID: 1))
     let root = try XCTUnwrap(Self.applicationRoot(from: query))
     XCTAssertEqual(root.elementType, .application)
     let identifier = field.identifier
