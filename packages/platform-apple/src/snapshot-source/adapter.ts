@@ -34,6 +34,7 @@ export type SimulatorForegroundOwnerRequest = Readonly<{
 
 export type SimulatorBridgeSnapshotSource = SnapshotBridgeSource<SnapshotSourceTarget> &
   Readonly<{
+    prepare(request: SimulatorForegroundOwnerRequest): Promise<void>;
     hitTest(
       request: import('./hit-test.ts').HitRequest,
     ): Promise<import('./hit-test.ts').NativeAxHit | null>;
@@ -94,6 +95,20 @@ export function createSimulatorSnapshotSource(
   });
   return Object.freeze({
     ...source,
+    prepare: async (request: SimulatorForegroundOwnerRequest) => {
+      const deadline = createSnapshotSourceDeadline(
+        FOREGROUND_OWNER_READ_BUDGET_MS,
+        request.signal,
+      );
+      const bridge = await readyBridgeWithin(request.runtime, deadline);
+      await manager.prepare({
+        simulator: request.simulator,
+        bridge,
+        limits,
+        deadline,
+        readinessDeadline: deadline,
+      });
+    },
     hitTest: (request) => manager.hitTest(request, limits),
     readForegroundOwner: async (request: SimulatorForegroundOwnerRequest) => {
       try {

@@ -79,12 +79,12 @@ function requirePrimaryTap({
 export function bindNativeInput(
   device: DeviceInfo,
   signal: AbortSignal,
-  route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'hitTest'>,
+  route: Pick<AppleSnapshotRoute, 'captureForegroundOwner' | 'hitTest' | 'prepareNativeReader'>,
   runtimeLifetime: AbortSignal,
 ): Pick<
   PlatformRuntimeOperations,
   'readTouchReceiver' | 'tapPoint' | 'gestureViewport' | 'performGesturePlan'
-> {
+> & { prewarmInput(device: DeviceInfo): void } {
   const simulator = simulatorAddressFor(device);
   let pending: Proof | undefined;
   const capture = (appBundleId: string, readSignal = signal) =>
@@ -181,6 +181,10 @@ export function bindNativeInput(
   }
 
   return {
+    prewarmInput: (readyDevice) => {
+      void route.prepareNativeReader?.(readyDevice, signal).catch(() => {});
+      void prewarmSimulatorInput(simulatorAddressFor(readyDevice), runtimeLifetime).catch(() => {});
+    },
     ...bindNativeGestures({ address: simulator, signal, runtimeLifetime }, capture),
     readTouchReceiver: async (input) => {
       pending = undefined;

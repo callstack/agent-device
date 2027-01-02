@@ -31,6 +31,7 @@ import type { DeviceInfo } from '@agent-device/kernel/device';
 export type AppleSnapshotRoute = LaunchObservationPort &
   Omit<SnapshotRouter, 'isBridgeDisabled'> &
   Readonly<{
+    prepareNativeReader?(device: DeviceInfo, signal: AbortSignal): Promise<void>;
     hitTest?: SimulatorSnapshotSource['hitTest'];
     /**
      * Captures a named app or discovers it from the foreground PID on attach.
@@ -118,6 +119,15 @@ export function createAppleSnapshotRoute(
     awaitObservable: observation.awaitObservable,
     capture: router.capture,
     hitTest: source.hitTest,
+    prepareNativeReader: async (device, signal) => {
+      if (!source.prepare || !isNativeOnlyIosSimulator(device)) return;
+      const { simulatorAddressFor } = await import('./core/simctl.ts');
+      await source.prepare({
+        simulator: simulatorAddressFor(device),
+        runtime: await targets.readRuntime(device, signal),
+        signal,
+      });
+    },
     captureForegroundOwner: async (device, input, signal) => {
       // Loaded only by the attach path, so ordinary snapshot routing evaluates none of it.
       const { captureForegroundOwner } = await import('./snapshot-foreground-owner.ts');

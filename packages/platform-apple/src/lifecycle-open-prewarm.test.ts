@@ -144,3 +144,24 @@ test('an open with no resolved app bundle id starts no runner prewarm', async ()
   expect(events).toEqual(['open']);
   expect(prewarmRunnerSession).not.toHaveBeenCalled();
 });
+
+test.each(['app', 'springboard'] as const)(
+  'launch prepares native input only for apps (%s)',
+  async (surface) => {
+    const events: string[] = [];
+    const { host } = simulatorHost({ events });
+    const lifecycle = bindAppleApplicationLifecycle({
+      host,
+      device: simulator,
+      signal: new AbortController().signal,
+      prewarmInput: () => {
+        events.push('input');
+      },
+    });
+    await lifecycle.openApplication({ ...openInput(), surface, relaunch: false });
+    if (surface === 'app') {
+      expect(events[0]).toBe('input');
+      expect(events).toContain('open');
+    } else expect(events).not.toContain('input');
+  },
+);

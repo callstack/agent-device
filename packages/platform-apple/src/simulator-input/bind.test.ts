@@ -4,7 +4,7 @@ import type { RawSnapshotNode } from '@agent-device/kernel/snapshot';
 import { attachSnapshotViewportEvidence } from '@agent-device/contracts/snapshot-private-evidence';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { bindNativeInput } from './bind.ts';
-import { sendSimulatorContact } from './contact.ts';
+import { prewarmSimulatorInput, sendSimulatorContact } from './contact.ts';
 import type { NativeAxHit } from '../snapshot-source/hit-test.ts';
 
 vi.mock('./contact.ts', () => ({
@@ -471,4 +471,30 @@ test('swipes include the stock travel time and never start system edge contacts'
     }),
   );
   expect(delivered).toHaveBeenCalledOnce();
+});
+
+test('launch preparation has no target and failed preparation does not authorize a tap', async () => {
+  const request = new AbortController().signal;
+  const lifetime = new AbortController().signal;
+  const prepareNativeReader = vi.fn(async () => {
+    throw new Error('not ready');
+  });
+  const captureForegroundOwner = vi.fn();
+  const b = bindNativeInput(
+    ios,
+    request,
+    { prepareNativeReader, captureForegroundOwner },
+    lifetime,
+  );
+  const ready = { ...ios, simulatorSetPath: '/tmp/isolated-simulators' };
+  vi.mocked(prewarmSimulatorInput).mockRejectedValueOnce(new Error('not ready'));
+  b.prewarmInput(ready);
+  expect(prepareNativeReader).toHaveBeenCalledWith(ready, request);
+  expect(prewarmSimulatorInput).toHaveBeenCalledWith(
+    { udid: ready.id, simulatorSetPath: ready.simulatorSetPath },
+    lifetime,
+  );
+  expect(captureForegroundOwner).not.toHaveBeenCalled();
+  await expect(b.tapPoint(tap)).rejects.toMatchObject({ details: { dispatched: 'no' } });
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
 });

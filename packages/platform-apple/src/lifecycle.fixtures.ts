@@ -76,6 +76,7 @@ export function simulatorHost(overrides: {
   events: string[];
 }) {
   const interactor = {
+    openDevice: vi.fn(async () => {}),
     close: vi.fn(async () => {
       overrides.events.push('close');
     }),

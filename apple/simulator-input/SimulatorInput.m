@@ -714,8 +714,8 @@ int main(int argc, char **argv) {
       // Only the link stops the child, so that it hears one voice.
       for (int index = 0; index < 3; index++) signal(stops[index], SIG_IGN);
       if (resolveFunctions() || !observeDelivery()) _exit(1);
-      // Connect to AX outside the receiver deadline. Only the reads per contact establish ownership.
-      (void)ask(NSClassFromString(@"AXElement"), "primaryApp");
+      // Open the AX connection while the app launches. Only sendContact checks the current owner.
+      @autoreleasepool { (void)ask(NSClassFromString(@"AXElement"), "primaryApp"); }
       if (!sendAll(kLink, "P", 1)) _exit(1);
       while (true) {
         @autoreleasepool {
