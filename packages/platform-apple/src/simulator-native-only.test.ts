@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { buildGesturePlan } from '@agent-device/gestures/gesture-plan';
 import { withAppleRunnerProvider } from '@agent-device/apple-runner';
 import type { SnapshotSourceOutcome } from '@agent-device/capture-kit/snapshot-source-channel';
+import { foregroundOwnerUnprovenError } from '@agent-device/contracts/snapshot-runtime';
 import { runtimeSubjectFact } from '@agent-device/contracts/platform-runtime';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import type { DeviceInfo } from '@agent-device/kernel/device';
@@ -151,10 +152,30 @@ test('native gesture admission allows in-app presets and refuses system gestures
   }
 });
 
-test('every native gesture tier rejects a missing session app before capture', async () => {
+test('every native gesture tier checks the session app before sending', async ({
+  onTestFinished,
+}) => {
+  const capture = vi
+    .spyOn(await import('./snapshot-foreground-owner.ts'), 'captureForegroundOwner')
+    .mockImplementation(async () => {
+      throw foregroundOwnerUnprovenError('foreground-owner-changed');
+    });
+  const send = vi
+    .spyOn(await import('./simulator-input/contact.ts'), 'sendSimulatorContact')
+    .mockResolvedValue(undefined);
+  onTestFinished(() => {
+    capture.mockRestore();
+    send.mockRestore();
+  });
   const { operations } = await bindRuntime(ios);
   const refusal = { details: { reason: 'simulator_gesture_unproven', dispatched: 'no' } };
   await expect(operations.gestureViewport!({})).rejects.toMatchObject(refusal);
+  expect(capture).not.toHaveBeenCalled();
+  const changed = {
+    code: 'COMMAND_FAILED',
+    details: { proofFailure: 'foreground-owner-changed', dispatched: 'no' },
+  };
+  await expect(operations.gestureViewport!(input)).rejects.toMatchObject(changed);
   const viewport = { x: 0, y: 0, width: 390, height: 844 };
   const plan = buildGesturePlan(
     { intent: 'pan', origin: { x: 120, y: 300 }, delta: { x: 0, y: -100 }, durationMs: 300 },
@@ -168,7 +189,14 @@ test('every native gesture tier rejects a missing session app before capture', a
     'performTargetAuthoredDrag',
   ] as const) {
     await expect(operations[key]!({ plan }), key).rejects.toMatchObject(refusal);
+    await expect(operations[key]!({ ...input, plan }), key).rejects.toMatchObject(changed);
   }
+  expect(capture).toHaveBeenCalledTimes(5);
+  for (const [, device, request] of capture.mock.calls) {
+    expect(device).toBe(ios);
+    expect(request.options).toEqual({ ...input.options, raw: true });
+  }
+  expect(send).not.toHaveBeenCalled();
 });
 
 test('iPad stays read-only even when the iPhone can press', async () => {
