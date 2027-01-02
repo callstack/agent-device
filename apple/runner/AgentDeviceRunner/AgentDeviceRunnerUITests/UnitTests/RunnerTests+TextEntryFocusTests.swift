@@ -7,11 +7,12 @@ extension RunnerTests {
   @MainActor
   func testSimulatorFieldEditsReplaceWithoutCommandAAndRespectRefusedEdits() throws {
     guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
-    for refuse in [false, true] {
+    for (prefilled, refuse) in [(true, false), (true, true), (false, true)] {
       let extra = refuse ? ["--agent-device-text-entry-witness-refuse-edits"] : []
-      let field = try launchTextEntryWitness(prefilled: true, extra: extra)
+      let field = try launchTextEntryWitness(prefilled: prefilled, extra: extra)
       defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
       field.tap()
+      let keyboardWasVisible = isKeyboardVisible(app: app)
       let original = field.value as? String
       let frame = field.frame
       let command = try runnerCommandFixture(
@@ -20,6 +21,7 @@ extension RunnerTests {
       let response = try executeTypeCommand(activeApp: app, command: command)
       XCTAssertEqual(response.ok, !refuse, String(describing: response.error))
       XCTAssertEqual(field.value as? String, refuse ? original : "café🍏")
+      if keyboardWasVisible { XCTAssertTrue(isKeyboardVisible(app: app)) }
       let counts = try textEntryWitnessCounts()
       XCTAssertEqual(counts.selections, 0)
       XCTAssertEqual(counts.rejected > 0, refuse)
