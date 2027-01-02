@@ -474,3 +474,72 @@ test('a failed simctl screenshot reports its own error instead of a runner captu
   await expect(capture()).resolves.toMatchObject({ simulatorCaptureSource: 'xctest' });
   expect(captureWithRunner).toHaveBeenCalledOnce();
 });
+
+test('only the first comparison can use the complete launch tree, never the live press', async () => {
+  const host = bridgePresentingHost();
+  const source = sourceReturning(bridgeAcquisition());
+  const route = createAppleSnapshotRoute(host, {
+    source,
+    targets: targetsResolvedBy(async () => target),
+  });
+  const signal = new AbortController().signal;
+
+  const { captureSnapshot } = bindAppleSnapshotRuntime(
+    host,
+    { device: ios, signal, appBackend: 'xctest' },
+    route,
+  );
+  await route.awaitObservable(ios, input.options.appBundleId, signal);
+  const press = input;
+  const baseline = { ...press, firstScreenBaseline: true } as const;
+  await captureSnapshot(baseline);
+
+  expect(source.acquire).toHaveBeenCalledTimes(1);
+  await captureSnapshot(press);
+  await captureSnapshot(baseline);
+  expect(source.acquire).toHaveBeenCalledTimes(3);
+  await route.awaitObservable(ios, input.options.appBundleId, signal);
+  await captureSnapshot(press);
+  expect(source.acquire).toHaveBeenCalledTimes(5);
+  await route.shutdown();
+});
+
+test.each(['truncated', 'expired', 'replaced', 'different-generation', 'cancelled'] as const)(
+  'launch baseline rejects %s evidence',
+  async (scenario) => {
+    vi.useFakeTimers();
+    try {
+      const sample = bridgeAcquisition();
+      const result = {
+        ...sample,
+        acquisition: {
+          ...sample.acquisition,
+          truncated: scenario === 'truncated',
+          lineage: {
+            ...sample.acquisition.lineage,
+            generation: scenario === 'different-generation' ? 'other' : target.generation,
+          },
+        },
+      };
+      let current: typeof target = target;
+      const route = createAppleSnapshotRoute(bridgePresentingHost(), {
+        source: sourceReturning(result),
+        targets: targetsResolvedBy(async (_device, _app, signal) => {
+          signal.throwIfAborted();
+          return current;
+        }),
+      });
+      const ctrl = new AbortController();
+      await route.awaitObservable(ios, input.options.appBundleId, ctrl.signal);
+      if (scenario === 'expired') vi.advanceTimersByTime(501);
+      if (scenario === 'replaced') current = { ...target };
+      if (scenario === 'cancelled') ctrl.abort();
+      const take = route.takeLaunchBaseline!(ios, input.options.appBundleId, ctrl.signal);
+      if (scenario === 'cancelled') await expect(take).rejects.toBe(ctrl.signal.reason);
+      else expect(await take).toBeUndefined();
+      await route.shutdown();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

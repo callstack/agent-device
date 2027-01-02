@@ -48,9 +48,10 @@ export const captureSnapshotForSession: CaptureSnapshotForSession = async (
         signal: captureOptions.signal,
         ...(captureOptions.boundCapture
           ? {
-              captureData: async () =>
-                await captureOptions.boundCapture!(
-                  buildRuntimeCaptureInput({
+              captureData: async (firstScreenBaseline) =>
+                await captureOptions.boundCapture!({
+                  ...(firstScreenBaseline ? { firstScreenBaseline } : {}),
+                  ...buildRuntimeCaptureInput({
                     flags: effectiveFlags,
                     session,
                     snapshotScope: effectiveFlags.snapshotScope,
@@ -58,7 +59,7 @@ export const captureSnapshotForSession: CaptureSnapshotForSession = async (
                     signal: captureOptions.signal,
                     context,
                   }),
-                ),
+                }),
             }
           : {}),
       });

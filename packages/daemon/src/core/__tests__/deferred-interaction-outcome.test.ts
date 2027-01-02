@@ -693,3 +693,18 @@ test('stripInternalInteractionFlags removes internal interaction controls', () =
     { platform: 'ios' },
   );
 });
+
+test('only the first comparison may reuse a launch sample and the live screen wins', async () => {
+  vi.useFakeTimers();
+  const session = makeSession('ios');
+  markPostOpenStabilization(session, 'observable');
+  const first = homeScreenSnapshot();
+  const live = homeScreenSnapshot();
+  const capture = vi.fn(scriptedCapture([first, live]).capture);
+  const pending = resolveDeferredInteractionOutcome(resolveParams(session, capture));
+  await vi.advanceTimersByTimeAsync(199);
+  assert.deepEqual(capture.mock.calls, [[true]]);
+  await vi.advanceTimersByTimeAsync(1);
+  assert.equal((await pending)?.snapshot, live);
+  assert.deepEqual(capture.mock.calls, [[true], []]);
+});

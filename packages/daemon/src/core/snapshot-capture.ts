@@ -53,7 +53,7 @@ type CaptureSnapshotParams = {
    * runtime operation; legacy consumers keep the existing interactor path
    * until their own command descriptor cuts over.
    */
-  captureData?: () => Promise<SnapshotData>;
+  captureData?: (firstScreenBaseline?: true) => Promise<SnapshotData>;
 };
 
 type SnapshotData = {
@@ -100,7 +100,7 @@ export async function captureSnapshot(
     interactiveOnly: params.flags?.snapshotInteractiveOnly === true,
     androidFreshnessMode: params.androidFreshnessMode,
     assertCurrent,
-    capture: () => captureSnapshotAttempt(params, assertCurrent),
+    capture: (baseline) => captureSnapshotAttempt(params, assertCurrent, baseline),
   });
   if (deferred) return deferred;
 
@@ -113,8 +113,12 @@ export async function captureSnapshot(
   };
 }
 
-export async function captureSnapshotData(params: CaptureSnapshotParams): Promise<SnapshotData> {
-  if (params.captureData) return await params.captureData();
+export async function captureSnapshotData(
+  params: CaptureSnapshotParams,
+  baseline?: true,
+): Promise<SnapshotData> {
+  if (params.captureData)
+    return baseline ? await params.captureData(true) : await params.captureData();
   const { device, session, logPath } = params;
   const context = contextFromFlags(
     logPath,
@@ -150,10 +154,11 @@ export async function captureSnapshotData(params: CaptureSnapshotParams): Promis
 async function captureSnapshotAttempt(
   params: CaptureSnapshotParams,
   assertCurrent?: () => void,
+  baseline?: true,
 ): Promise<SnapshotAttempt> {
   const startedAt = Date.now();
   assertCurrent?.();
-  const data = await captureSnapshotData(params);
+  const data = await captureSnapshotData(params, baseline);
   assertCurrent?.();
   recordSnapshotTiming(params.session, {
     durationMs: Date.now() - startedAt,

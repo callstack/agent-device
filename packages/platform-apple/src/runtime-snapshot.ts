@@ -83,6 +83,23 @@ export function bindAppleSnapshotRuntime(
       return await runnerSnapshot(input, { code: 'no-bridge-route' });
     }
     const signal = captureSnapshotSignal(request.signal, input);
+    const options = input.options;
+    if (
+      nativeOnly &&
+      input.firstScreenBaseline &&
+      options?.appBundleId &&
+      !options.raw &&
+      !options.scope &&
+      options.depth === undefined &&
+      !options.customActions &&
+      !options.preferredBackend &&
+      !options.transient &&
+      !options.foregroundOwnerProof &&
+      options.acquisitionIntent !== 'surface-observation'
+    ) {
+      const sample = await route.takeLaunchBaseline?.(request.device, options.appBundleId, signal);
+      if (sample) return host.snapshot.presentIosAcquisition(sample, options);
+    }
     return await route.capture(request.device, input, signal, runnerSnapshot);
   };
   return Object.freeze({

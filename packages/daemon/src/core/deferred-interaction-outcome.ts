@@ -387,7 +387,7 @@ type DeferredOutcomeCaptureParams = {
   /** Whether the capture the verdict rides on was interactive-only filtered. */
   interactiveOnly: boolean;
   androidFreshnessMode?: SnapshotFreshnessMode;
-  capture: () => Promise<DeferredOutcomeSnapshotAttempt>;
+  capture: (firstScreenBaseline?: true) => Promise<DeferredOutcomeSnapshotAttempt>;
   assertCurrent?: () => void;
 };
 
@@ -429,7 +429,7 @@ async function capturePostGestureAwareSnapshot(
   const stabilized = await capturePostGestureStabilizedResult({
     session: params.session,
     assertCurrent: params.assertCurrent,
-    capture: async () => await capturePostActionSnapshotAttempt(params),
+    capture: (baseline) => capturePostActionSnapshotAttempt(params, baseline),
     readSnapshot: (attempt) => attempt.snapshot,
   });
   return resolvedPostGestureCapture(stabilized);
@@ -437,13 +437,14 @@ async function capturePostGestureAwareSnapshot(
 
 async function capturePostActionSnapshotAttempt(
   params: DeferredOutcomeCaptureParams & { session: SessionState },
+  baseline?: true,
 ): Promise<DeferredOutcomeSnapshotAttempt> {
   params.assertCurrent?.();
   const freshness = getActiveAndroidSnapshotFreshness(params.session);
   if (freshness && params.device.platform === 'android') {
     return await captureAndroidFreshnessRecoveredAttempt(params, freshness);
   }
-  return await params.capture();
+  return baseline ? await params.capture(true) : await params.capture();
 }
 
 /**
@@ -455,7 +456,7 @@ async function capturePostActionSnapshotAttempt(
  */
 export async function capturePostGestureStabilizedResult<T>(params: {
   session: SessionState | undefined;
-  capture: () => Promise<T>;
+  capture: (firstScreenBaseline?: true) => Promise<T>;
   readSnapshot: (result: T) => SnapshotState;
   assertCurrent?: () => void;
 }): Promise<PostGestureStabilityOutcome<T>> {
@@ -465,6 +466,7 @@ export async function capturePostGestureStabilizedResult<T>(params: {
     return { value: await capture() };
   }
 
+  let first = pending.readiness === 'first-screen';
   // Entering the loop consumes the record. It is cleared on every exit: a settled surface, the
   // stabilization timeout, or a capture that threw. A later capture on the session never pays this
   // gesture's loop again.
@@ -477,7 +479,12 @@ export async function capturePostGestureStabilizedResult<T>(params: {
         ...(pending.readiness ? { readiness: pending.readiness } : {}),
       },
       hooks: {
-        capture,
+        capture: () => {
+          // A launch observation can start the pair. Every later poll must read the live screen.
+          if (!first) return capture();
+          first = false;
+          return capture(true);
+        },
         readSurface: (value) => {
           const snapshot = readSnapshot(value);
           return {
