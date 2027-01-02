@@ -474,7 +474,8 @@ describe('managed app-log process host', () => {
   test.each([
     ['adb -s emulator-5554 logcat -v time', android],
     ['xcrun simctl spawn sim-1 log stream', simulator],
-    ['xcrun simctl --set /tmp/a set spawn sim-1 log stream', simulator],
+    ['xcrun simctl --set /tmp/devices spawn sim-1 log stream', simulator],
+    ['xcrun simctl --set /tmp/path with spaces/devices spawn sim-1 log stream', simulator],
     ['xcrun /Library/CoreSimulator/bin/simctl spawn sim-1 log stream', simulator],
     ['/Library/CoreSimulator/bin/simctl spawn sim-1 log stream', simulator],
   ])('scopes the ownership-lost legacy marker of %s to its device', async (command, device) => {
