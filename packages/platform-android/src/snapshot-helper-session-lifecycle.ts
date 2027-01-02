@@ -312,6 +312,7 @@ export function isAndroidHelperBorrowed(ownsHelperSession = true): boolean {
   return !ownsHelperSession || helperOperationScope.getStore()?.producer === 'borrowed';
 }
 
+import * as orientationLock from './orientation-lock.ts';
 const producersSlot = Symbol('androidHelperProducers');
 const producers = (): Map<string, object> =>
   runtimeSlot(producersSlot, () => new Map<string, object>());
@@ -822,7 +823,13 @@ async function stopRegisteredSession(
   const exitedOnItsOwn = session.state.kind === 'dead';
   session.state = { kind: 'stopping' };
   if (exitedOnItsOwn) await reportSessionExitedOnItsOwn(deviceKey, session);
-  return await retireStoppingSession(deviceKey, session, options);
+  const released = await retireStoppingSession(deviceKey, session, options);
+  await orientationLock.restore(
+    deviceKey,
+    options.adb ?? session.adb,
+    options.signal ?? options.deadline,
+  );
+  return released;
 }
 
 /**
@@ -936,6 +943,7 @@ function forgetClosedKeys(keys: readonly string[]): void {
   for (const deviceKey of keys) {
     operationHolds().delete(deviceKey);
     producers().delete(deviceKey);
+    orientationLock.clear(deviceKey);
     forgetAndroidSnapshotHelperRetirement(deviceKey);
     forgetAndroidAdbShellProtocolProbe(deviceKey);
   }
@@ -980,6 +988,7 @@ export async function resetAndroidSnapshotHelperSessions(): Promise<void> {
   silentReusedSessions().clear();
   operationHolds().clear();
   producers().clear();
+  orientationLock.clearAll();
   resetAndroidSnapshotHelperRetirements();
   resetAndroidAdbShellProtocolProbes();
   const keys = [sessions(), transitions(), routeOperations()].flatMap((map) => [...map.keys()]);
