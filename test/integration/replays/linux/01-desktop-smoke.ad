@@ -16,6 +16,8 @@ snapshot -i
 focus 100 100
 # The session survives the focus: a crashed desktop would fail here, not silently pass above.
 is exists "appname=gnome-calculator || windowtitle=Calculator || label=Calculator || label=0 || label=1 || label=5"
+# GTK4 sets SENSITIVE and never ENABLED, so a dump that reads only ENABLED calls every button disabled.
+is exists "role=button label=1 enabled=true"
 # A resolved button press: proves pointer input lands on a resolved target. role= disambiguates
 # from the calculator's [text] "1" node — a bare label=1 is an AMBIGUOUS_MATCH rejection by
 # design. Formerly missed: AT-SPI's Component.get_extents(SCREEN) returns (0,0) for every

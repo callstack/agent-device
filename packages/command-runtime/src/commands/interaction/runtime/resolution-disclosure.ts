@@ -13,6 +13,7 @@ import type {
   ResolutionDiagnosticEntry,
   ResolutionDisclosure,
   SurfaceScopedNodes,
+  TouchWarningReason,
 } from '@agent-device/contracts/interaction';
 import type { InteractionAction } from '@agent-device/selectors/interaction-action';
 
@@ -109,6 +110,7 @@ export function describeResolvedInteractionNode(
   refLabel: string | undefined;
   targetHittable?: boolean;
   hint?: string;
+  warningReason?: TouchWarningReason;
   preAction: SurfaceScopedNodes;
   resolution: ResolutionDisclosure;
   recordingTarget?: RecordingTargetOverride;

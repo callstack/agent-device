@@ -9,6 +9,7 @@ import type {
 } from '@agent-device/contracts/interaction';
 import { AppError } from '@agent-device/kernel/errors';
 import { describeTapBesideFloatingBar } from '@agent-device/selectors/node-touch-point';
+import { describeDisabledPlanTarget } from '@agent-device/selectors/interaction-targeting';
 import { SELECTOR_PIPELINE_POLICIES } from '@agent-device/selectors/selector-pipeline-policy';
 import type { Point } from '@agent-device/kernel/snapshot';
 import type { AgentDeviceRuntime, CommandContext } from '@agent-device/contracts/runtime-contract';
@@ -354,6 +355,9 @@ async function tapRefPlanCommand(
   );
   return {
     ...result,
+    // After the observation, which may drop a hint when the screen changed: in a plan, the change can
+    // come from another key.
+    ...describeDisabledPlanTarget(members.map((member) => member.atRest)),
     sequence: {
       pressed: members.length,
       refs: plannedRefs,

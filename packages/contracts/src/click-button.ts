@@ -3,6 +3,9 @@ import { AppError } from '@agent-device/kernel/errors';
 export const CLICK_BUTTONS = ['primary', 'secondary', 'middle'] as const;
 export type ClickButton = (typeof CLICK_BUTTONS)[number];
 
+/** The values of `TouchWarningReason`. They are here because the output schema loads this file already. */
+export const TOUCH_WARNING_REASONS = ['floating_bar_may_take_touch', 'target_disabled'] as const;
+
 type ClickButtonFlags = {
   clickButton?: ClickButton;
 };

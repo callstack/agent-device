@@ -247,11 +247,15 @@ function coveredByInteractiveDescendantsHint(
   return `Act on ${target}, or use a more specific selector. ${COMPETITOR_HINT_REASON}`;
 }
 
-/** The disclosure of a tap that no point of its target could keep clear of a floating bar. */
+/**
+ * The disclosure of a tap that no point of its target could keep clear of a floating bar. A target
+ * that already carries a reason keeps it, so one press gives one advice.
+ */
 export function describeTapBesideFloatingBar(
-  targets: readonly { node?: SnapshotNode; point?: Point }[],
+  targets: readonly { node?: SnapshotNode; point?: Point; warningReason?: TouchWarningReason }[],
   jitterPx = 0,
 ): { warningReason?: TouchWarningReason; warning?: string } {
+  if (targets.some(({ warningReason }) => warningReason !== undefined)) return {};
   const beside = targets.some(
     ({ node, point }) => node && point && isPointBesideFloatingBar(node, point, jitterPx),
   );
