@@ -120,8 +120,9 @@ function resolveNetworkAction(
 function resolveNetworkLimit(
   req: DaemonRequest,
 ): { ok: true; maxEntries: number } | DaemonFailureResponse {
-  const maxEntries = req.positionals?.[1] ? Number.parseInt(req.positionals[1], 10) : 25;
-  if (!Number.isInteger(maxEntries) || maxEntries < 1 || maxEntries > 200) {
+  const limit = req.positionals?.[1] || '25';
+  const maxEntries = Number(limit);
+  if (!/^\d+$/.test(limit) || maxEntries < 1 || maxEntries > 200) {
     return errorResponse('INVALID_ARGS', 'network dump limit must be an integer in range 1..200');
   }
   return { ok: true, maxEntries };
