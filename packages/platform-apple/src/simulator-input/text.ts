@@ -3,12 +3,13 @@ import type { PlatformRuntimeOperations } from '@agent-device/contracts/platform
 import type { SnapshotResult } from '@agent-device/contracts/snapshot-runtime';
 import {
   AppError,
+  asAppError,
   discloseDispatch,
   discloseDispatchAfterSteps,
   type ReasonTable,
 } from '@agent-device/kernel/errors';
 import type { Point, RawSnapshotNode } from '@agent-device/kernel/snapshot';
-import { appField, fieldTree, focusedField, type AppField } from './fields.ts';
+import { appField, fieldTree, focusedField, verifySameFocus, type AppField } from './fields.ts';
 import { displayOwner, refuse } from './owner.ts';
 import { bindNativeKeyboard, type KeyboardPlan } from './keyboard.ts';
 
@@ -34,7 +35,7 @@ export type TextPlan =
 
 type TextContext = {
   signal: AbortSignal;
-  capture(app: string): Promise<SnapshotResult>;
+  capture(app: string, signal: AbortSignal): Promise<SnapshotResult>;
   receiver(
     app: string,
     point: Point,
@@ -43,7 +44,11 @@ type TextContext = {
     node: RawSnapshotNode;
     press(ms: number): Promise<void>;
   }>;
-  send(pid: number, plan: TextPlan): Promise<void>;
+  send(
+    pid: number,
+    plan: TextPlan,
+    beforeDispatch: (signal: AbortSignal) => Promise<void>,
+  ): Promise<void>;
 };
 
 function validateText(text: string, delayMs: number, field: AppField, fill: boolean) {
@@ -79,23 +84,52 @@ function validateText(text: string, delayMs: number, field: AppField, fill: bool
 export function bindNativeText({
   capture,
   receiver,
-  send,
+  send: dispatch,
   signal,
 }: TextContext): NativeTextOperations {
+  async function readOwner(app: string, readSignal: AbortSignal) {
+    try {
+      const snapshot = await capture(app, readSignal);
+      const display = displayOwner(snapshot, app);
+      const generation = snapshot.comparisonIdentity?.lineage.generation;
+      if (!display || !generation) refuse('foreground display owner is unknown');
+      return { ...display, snapshot, generation };
+    } catch (error) {
+      throw discloseDispatch(asAppError(error), 'no');
+    }
+  }
+
+  async function resolveReceiver(app: string, point: Point, snapshot: SnapshotResult) {
+    try {
+      return await receiver(app, point, snapshot);
+    } catch (error) {
+      throw discloseDispatch(asAppError(error), 'no');
+    }
+  }
+
   async function owner(app: string | undefined, surface?: string) {
     if (!app || app === 'com.apple.springboard' || surface === 'springboard')
       refuse('an app session is required');
-    const snapshot = await capture(app);
-    const display = displayOwner(snapshot, app);
-    if (!display) refuse('foreground display owner is unknown');
-    return { ...display, snapshot, app };
+    const prior = await readOwner(app, signal);
+    const send = (plan: TextPlan) =>
+      dispatch(prior.pid, plan, async (checkSignal) => {
+        const current = await readOwner(app, checkSignal);
+        if (current.pid !== prior.pid || current.generation !== prior.generation)
+          refuse('the foreground app changed before dispatch');
+        const field = 'field' in plan ? plan.field : 'fill' in plan ? plan.fill : plan.focus;
+        verifySameFocus(prior.snapshot, current.snapshot, prior.pid, field);
+      });
+    return { ...prior, app, send };
   }
 
   return {
-    ...bindNativeKeyboard(owner, send, signal),
+    ...bindNativeKeyboard(owner, signal),
     async focusPoint({ point, options, execution }) {
-      const { app, snapshot, pid } = await owner(options?.appBundleId, execution?.surface);
-      const { node, press } = await receiver(app, point, snapshot);
+      const { app, snapshot, pid, generation } = await owner(
+        options?.appBundleId,
+        execution?.surface,
+      );
+      const { node, press } = await resolveReceiver(app, point, snapshot);
       const field = appField(node, snapshot, pid);
       await press(20);
       try {
@@ -103,7 +137,7 @@ export function bindNativeText({
         const deadline = performance.now() + 350;
         do {
           const after = await owner(app);
-          if (pid !== after.pid) break;
+          if (pid !== after.pid || generation !== after.generation) break;
           if (fieldTree(after.snapshot).some((n) => n.focused)) {
             const focus = focusedField(after.snapshot, pid);
             if (
@@ -140,24 +174,24 @@ export function bindNativeText({
         (target.bundleId && target.bundleId !== appBundleId)
       )
         refuse('fill requires an identified field in the session app');
-      const { app, snapshot, pid } = await owner(appBundleId, execution?.surface);
-      const { node, press } = await receiver(app, point, snapshot);
+      const { app, snapshot, pid, send } = await owner(appBundleId, execution?.surface);
+      const { node, press } = await resolveReceiver(app, point, snapshot);
       const fill = appField(node, snapshot, pid);
       if (target.identifier !== fill.identifier || target.type !== node.type)
         refuse('field changed before fill');
       validateText(text, delayMs, fill, true);
       if (!node.focused) await press(50);
       try {
-        await send(pid, { text, delayMs, fill });
+        await send({ text, delayMs, fill });
       } catch (error) {
         throw discloseDispatchAfterSteps(error, node.focused ? 0 : 1);
       }
     },
     async typeText({ text, delayMs, options, execution }) {
-      const { pid, snapshot } = await owner(options?.appBundleId, execution?.surface);
+      const { pid, snapshot, send } = await owner(options?.appBundleId, execution?.surface);
       const focus = focusedField(snapshot, pid);
       validateText(text, delayMs, focus, false);
-      await send(pid, { text, delayMs, focus });
+      await send({ text, delayMs, focus });
     },
   };
 }

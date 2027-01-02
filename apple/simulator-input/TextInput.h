@@ -98,12 +98,12 @@ static NSString *fieldValue(id field, NSDictionary *identity) {
   return value;
 }
 
-static BOOL sendKey(CFTypeRef client, uint32_t page, uint32_t usage) {
+static BOOL sendKey(CFTypeRef client, uint32_t page, uint32_t usage, double deadline) {
   RunnerCreateKeyboardEvent key = hid.createKeyboardEvent;
   if (!key) return NO;
   CFTypeRef down = key(kCFAllocatorDefault, mach_absolute_time(), page, usage, true, 0);
   CFTypeRef up = key(kCFAllocatorDefault, mach_absolute_time(), page, usage, false, 0);
-  BOOL ready = down && up && !inputStopped();
+  BOOL ready = down && up && !inputStopped() && nowMs() < deadline;
   if (ready) {
     hid.dispatchEvent(client, down);
     hid.dispatchEvent(client, up);
@@ -119,7 +119,7 @@ static BOOL liveKeyboardKey(NSDictionary *point, int pid) {
   return elementPid(element) == pid && [element respondsToSelector:key] && ((BOOL (*)(id, SEL))objc_msgSend)(element, key);
 }
 
-static Outcome sendFieldKey(NSDictionary *plan) {
+static Outcome sendFieldKey(NSDictionary *plan, double deadline) {
   // USB HID keyboard page (0x07). Never treat an unknown plan as Return.
   NSDictionary *codes = @{@"return":@40, @"escape":@41, @"delete":@42, @"tab":@43, @"space":@44,
                           @"home":@74, @"page-up":@75, @"forward-delete":@76, @"end":@77,
@@ -140,45 +140,30 @@ static Outcome sendFieldKey(NSDictionary *plan) {
   // Consumer Eject toggles the software keyboard. Never send it without a fresh key hit.
   const double start = nowMs();
   BOOL sent = (!point || liveKeyboardKey(point, pid)) && stillFocused(focused, pid, field) &&
-      nowMs() - start <= kFrontReadLimitMs && (point ? sendKey(client, 12, 184) : sendKey(client, 7, [codes[key] unsignedIntValue]));
+      nowMs() - start <= kFrontReadLimitMs && (point ? sendKey(client, 12, 184, deadline) : sendKey(client, 7, [codes[key] unsignedIntValue], deadline));
   if (sent) usleep(100000); // Allow the event client to flush both keys before release.
   CFRelease(client);
   // Return can navigate or dismiss the keyboard. Never repeat it based on the next screen.
   return sent ? (Outcome){.delivery = @"sent"} : refused;
 }
 
-static BOOL sendEdit(CFTypeRef client, NSString *text) {
-  if (!text.length) return sendKey(client, 7, 42);
+static BOOL sendEdit(CFTypeRef client, NSString *text, double deadline) {
+  if (!text.length) return sendKey(client, 7, 42, deadline);
   CFTypeRef (*unicodeEvent)(CFAllocatorRef, uint64_t, const uint8_t *, CFIndex, uint32_t, uint32_t) =
     dlsym(RTLD_DEFAULT, "IOHIDEventCreateUnicodeEvent");
   if (!unicodeEvent) return NO;
   NSData *bytes = [text dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
   CFTypeRef event = unicodeEvent(NULL, mach_absolute_time(), bytes.bytes, bytes.length, 1, 0);
   if (!event) return NO;
-  BOOL ready = !inputStopped();
+  BOOL ready = !inputStopped() && nowMs() < deadline;
   if (ready) hid.dispatchEvent(client, event);
   CFRelease(event);
   return ready;
 }
 
-static id fieldForEdit(int pid, NSDictionary *identity, BOOL fill) {
-  id field = focusedField(pid, identity);
-  // A delivered tap can precede UIKit's change of first responder. Wait only
-  // for the named field in this app, before any text has been sent.
-  if (!field && fill) {
-    const double limit = nowMs() + 350;
-    while (!field && nowMs() < limit && !inputStopped()) {
-      if (elementPid(ask(NSClassFromString(@"AXElement"), "primaryApp")) != pid) return nil;
-      usleep(10000);
-      field = focusedField(pid, identity);
-    }
-  }
-  return field;
-}
-
-static BOOL selectForReplacement(id field, int pid, NSDictionary *identity, NSRange range) {
+static BOOL selectForReplacement(id field, int pid, NSDictionary *identity, NSRange range, double deadline) {
   SEL select = sel_registerName("setSelectedTextRange:");
-  if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity)) return NO;
+  if (![field respondsToSelector:select] || inputStopped() || !stillFocused(field, pid, identity) || nowMs() >= deadline) return NO;
   ((void (*)(id, SEL, NSRange))objc_msgSend)(field, select, range);
   const double limit = nowMs() + 350;
   while (!NSEqualRanges(selectionOf(field), range) && nowMs() < limit && !inputStopped()) usleep(10000);
@@ -197,7 +182,7 @@ static BOOL confirmEdit(id field, int pid, NSDictionary *identity, NSString *exp
   return NO;
 }
 
-static Outcome sendFieldText(NSDictionary *plan) {
+static Outcome sendFieldText(NSDictionary *plan, double deadline) {
   Outcome refused = {.delivery = @"none", .failure = fail(@"typing-unproven", @"could not prove the focused field and selection")};
   Outcome uncertain = {.delivery = @"unconfirmed", .failure = fail(@"edit-unconfirmed", @"the field did not confirm the requested edit; it may have acted")};
   NSString *text = plan[@"text"];
@@ -211,7 +196,7 @@ static Outcome sendFieldText(NSDictionary *plan) {
   if ((fill && plan[@"focus"]) || !validField(identity) || (!fill && [identity[@"secure"] boolValue])) return refused;
   const int pid = [plan[@"expectedPid"] intValue];
   if ([text containsString:@"\n"] && ![identity[@"multiline"] boolValue]) return refused;
-  id field = fieldForEdit(pid, identity, fill != nil);
+  id field = focusedField(pid, identity);
   if (!field) return refused;
   NSString *value = fieldValue(field, identity);
   NSRange range = selectionOf(field);
@@ -225,16 +210,19 @@ static Outcome sendFieldText(NSDictionary *plan) {
   // select that value before treating it as empty. A placeholder has no range.
   NSString *raw = fill && !value.length ? ask(field, "value") : nil;
   BOOL ambiguous = [raw isKindOfClass:NSString.class] && raw.length;
+  if (ambiguous && !text.length) {
+    refused.failure = fail(@"clear-placeholder-ambiguous", @"cannot distinguish an empty field from text matching its placeholder; nothing was sent");
+    return refused;
+  }
   if (ambiguous) value = raw;
   if (fill && !ambiguous && (!secure || !text.length) && [value isEqualToString:text])
-    return stillFocused(field, pid, identity) ? complete : refused;
+    return stillFocused(field, pid, identity) && nowMs() < deadline ? complete : refused;
   BOOL selected = NO;
   if (fill && !NSEqualRanges(range, NSMakeRange(0, value.length))) {
     range = NSMakeRange(0, value.length);
-    if (!selectForReplacement(field, pid, identity, range)) return refused;
+    if (!selectForReplacement(field, pid, identity, range, deadline)) return refused;
     selected = YES;
     if (ambiguous && NSEqualRanges(selectionOf(field), NSMakeRange(0, 0))) {
-      if (!text.length) return uncertain;
       value = @"";
       range = NSMakeRange(0, 0);
     }
@@ -256,8 +244,11 @@ static Outcome sendFieldText(NSDictionary *plan) {
     if (!fill && [expected isEqual:value]) break;
     // AX wrappers can cache the old value after a successful edit.
     id current = focusedField(pid, identity);
+    // The host proof admits the first mutation. After selection or a confirmed
+    // character, the same AX object, value and selection must still be live.
+    const double limit = selected || offset ? nowMs() + kFrontReadLimitMs : deadline;
     if (![field isEqual:current] || ![value isEqual:fieldValue(current, identity)] || !NSEqualRanges(selectionOf(current), range) ||
-        !stillFocused(field, pid, identity) || !sendEdit(client, part)) break;
+        !stillFocused(field, pid, identity) || !sendEdit(client, part, limit)) break;
     result = uncertain;
     range = NSMakeRange(range.location + part.length, 0);
     if (!confirmEdit(field, pid, identity, expected, range)) break;

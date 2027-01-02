@@ -10,7 +10,12 @@ import { AppError, isRequestCanceledError } from '@agent-device/kernel/errors';
 import { simulatorAddressFor } from '../core/simctl.ts';
 import { ios } from '../snapshot-route.fixtures.ts';
 import { buildSimulatorInput } from './build.ts';
-import { prewarmSimulatorInput, sendSimulatorContact, type SimulatorContact } from './contact.ts';
+import {
+  prewarmSimulatorInput,
+  sendSimulatorContact,
+  sendSimulatorEdit,
+  type SimulatorContact,
+} from './contact.ts';
 
 vi.mock('@agent-device/host-kit/command', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@agent-device/host-kit/command')>()),
@@ -774,4 +779,47 @@ test('a late gesture owner capture cannot send a plan after the supervisor deadl
   } finally {
     run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
   }
+});
+
+test('a refused field recheck never releases secure text to the prepared sender', async () => {
+  const run = helper();
+  const result = failureOf(
+    sendSimulatorEdit(
+      {
+        ...TAP,
+        beforeDispatch: async () => {
+          throw new AppError('COMMAND_FAILED', 'changed', { dispatched: 'no' });
+        },
+      },
+      { fill: { identifier: 'pin', secure: true }, text: 'private', delayMs: 0 },
+    ),
+  );
+  await run.started;
+  run.reply({ ok: true, delivery: 'none' });
+  assert.equal((await result).details?.dispatched, 'no');
+  assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
+  run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
+});
+
+test('ambiguous clear is a specific refusal without secure helper diagnostics', async () => {
+  const run = helper();
+  const result = failureOf(
+    sendSimulatorEdit(
+      { ...TAP, beforeDispatch: async () => {} },
+      { fill: { identifier: 'pin', secure: true }, text: '', delayMs: 0 },
+    ),
+  );
+  await run.started;
+  run.reply({ ok: true, delivery: 'none' });
+  await new Promise((resolve) => setImmediate(resolve));
+  await run.answer({
+    ok: false,
+    delivery: 'none',
+    reason: 'clear-placeholder-ambiguous',
+    message: 'private',
+  });
+  const error = await result;
+  assert.equal(error.details?.reason, 'clear-placeholder-ambiguous');
+  assert.equal(error.details?.dispatched, 'no');
+  assert.doesNotMatch(error.message, /private/);
 });

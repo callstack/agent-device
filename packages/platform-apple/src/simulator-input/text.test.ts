@@ -29,8 +29,15 @@ const keyboard = {
   treeBound: true,
 } as const;
 
-function setup(changes: Partial<RawSnapshotNode> = {}) {
-  const node: RawSnapshotNode = { ...field, index: 0, pid: 13, focused: true, ...changes };
+function setup(changes: Partial<RawSnapshotNode> = {}, generation = 'app-1') {
+  const node: RawSnapshotNode = {
+    ...field,
+    index: 0,
+    pid: 13,
+    focused: true,
+    rect: { x: 0, y: 100, width: 390, height: 50 },
+    ...changes,
+  };
   const nodes: RawSnapshotNode[] = [
     node,
     {
@@ -48,19 +55,35 @@ function setup(changes: Partial<RawSnapshotNode> = {}) {
   const snapshot: SnapshotResult = {
     backend: 'xctest',
     producer: 'simulator-ax-bridge',
+    comparisonIdentity: {
+      producer: 'simulator-ax-bridge',
+      intent: 'full',
+      lineage: { generation },
+      presentationKey: {
+        projection: 'raw',
+        depth: null,
+        scope: null,
+        interactiveOnly: false,
+        customActions: false,
+      },
+      residue: [],
+    },
     nodes,
     truncated: false,
     foregroundOwnerApp: { bundleId: appBundleId },
     keyboard,
   };
-  const send = vi.fn(async () => {});
+  const send = vi.fn(async (_pid: number, _plan: unknown) => {});
   const press = vi.fn(async () => {});
   const capture = vi.fn(async () => snapshot);
   const receiver = vi.fn(async () => ({ node, press }));
   const operations = bindNativeText({
     capture,
     receiver,
-    send,
+    send: async (pid, plan, check) => {
+      await check(new AbortController().signal);
+      await send(pid, plan);
+    },
     signal: new AbortController().signal,
   });
   return { ...operations, nodes, snapshot, capture, send, press };
@@ -140,6 +163,7 @@ test('secure fill permits clearing, refuses non-ASCII, and skips a redundant pre
 
 test('a failed edit after a focus tap retains the prior dispatch', async () => {
   const b = setup({ focused: false });
+  b.capture.mockResolvedValueOnce(b.snapshot).mockResolvedValue(setup().snapshot);
   b.send.mockRejectedValueOnce(discloseDispatch(new AppError('COMMAND_FAILED', 'refused'), 'no'));
   await expect(b.fillPoint(fill)).rejects.toMatchObject({
     details: { dispatched: 'unknown', dispatchedSteps: 1 },
@@ -160,6 +184,7 @@ test('dismiss sends one key only while visible and verifies absence afterwards',
   const b = setup();
   await expect(b.keyboardStatus({ options })).resolves.toEqual({ kind: 'keyboard', visible: true });
   b.capture
+    .mockResolvedValueOnce(b.snapshot)
     .mockResolvedValueOnce(b.snapshot)
     .mockResolvedValue({ ...b.snapshot, keyboard: absent });
   await expect(b.keyboardDismiss({ options })).resolves.toMatchObject({
@@ -204,11 +229,14 @@ test('keyboard actions send unmodified named keys only', async () => {
 
 test('dismiss reports possible dispatch when the foreground owner changes after the key', async () => {
   const b = setup();
-  b.capture.mockResolvedValueOnce(b.snapshot).mockResolvedValue({
-    ...b.snapshot,
-    keyboard: absent,
-    foregroundOwnerApp: { bundleId: 'dev.other' },
-  });
+  b.capture
+    .mockResolvedValueOnce(b.snapshot)
+    .mockResolvedValueOnce(b.snapshot)
+    .mockResolvedValue({
+      ...b.snapshot,
+      keyboard: absent,
+      foregroundOwnerApp: { bundleId: 'dev.other' },
+    });
   await expect(b.keyboardDismiss({ options })).rejects.toMatchObject({
     details: { dispatched: 'unknown', dispatchedSteps: 1 },
   });
@@ -221,4 +249,41 @@ test('focus verifies the newly focused field on a fresh capture', async () => {
   await b.focusPoint({ options, point });
   expect(b.press).toHaveBeenCalledTimes(1);
   expect(b.capture).toHaveBeenCalledTimes(2);
+});
+
+test('edits and keys refuse a changed generation, PID, frame or focus after preparation', async () => {
+  for (const changed of [
+    setup({}, 'app-2'),
+    setup({ pid: 14 }),
+    setup({ rect: { x: 0, y: 300, width: 390, height: 50 } }),
+    setup({ focused: false }),
+    setup({ type: 'SecureTextField' }),
+  ]) {
+    const b = setup();
+    for (const invoke of [
+      () => b.typeText({ options, text: 'abc', delayMs: 0 }),
+      () => b.fillPoint(fill),
+      () => b.keyboardEnter({ options }),
+      () => b.keyboardDismiss({ options }),
+    ]) {
+      b.capture.mockResolvedValueOnce(b.snapshot).mockResolvedValueOnce(changed.snapshot);
+      await expect(invoke()).rejects.toMatchObject(refused);
+    }
+    expect(b.send).not.toHaveBeenCalled();
+  }
+});
+
+test('a failed live capture reports prior dispatch only after the focus tap', async () => {
+  const b = setup();
+  b.capture.mockRejectedValueOnce(new AppError('COMMAND_FAILED', 'capture'));
+  await expect(b.keyboardEnter({ options })).rejects.toMatchObject(refused);
+  b.capture.mockResolvedValueOnce(b.snapshot).mockRejectedValueOnce(new Error('check'));
+  await expect(b.fillPoint(fill)).rejects.toMatchObject(refused);
+  const c = setup({ focused: false });
+  c.capture.mockResolvedValueOnce(c.snapshot).mockRejectedValueOnce(new Error('check'));
+  await expect(c.fillPoint(fill)).rejects.toMatchObject({
+    details: { dispatched: 'unknown', dispatchedSteps: 1 },
+  });
+  expect(c.press).toHaveBeenCalledTimes(1);
+  expect(c.send).not.toHaveBeenCalled();
 });

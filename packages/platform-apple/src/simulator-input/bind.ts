@@ -210,16 +210,19 @@ export function bindNativeInput(
   return {
     text: bindNativeText({
       signal,
-      capture: (app) => {
+      capture: (app, readSignal) => {
         pending = undefined;
-        return capture(app);
+        return capture(app, readSignal);
       },
       receiver: async (app, point, snapshot) => {
         const proof = await receiver(app, point, signal, snapshot);
         return { node: proof.matched, press: (ms) => dispatchPress(proof, ms) };
       },
-      send: (expectedPid, plan) =>
-        sendSimulatorEdit({ address: simulator, signal, runtimeLifetime, expectedPid }, plan),
+      send: (expectedPid, plan, beforeDispatch) =>
+        sendSimulatorEdit(
+          { address: simulator, signal, runtimeLifetime, expectedPid, beforeDispatch },
+          plan,
+        ),
     }),
     prewarmInput: (readyDevice) => {
       void route.prepareNativeReader?.(readyDevice, runtimeLifetime).catch(() => {});

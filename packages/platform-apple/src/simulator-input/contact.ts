@@ -15,6 +15,8 @@ import { selectedDisplayToolchain, type DisplayToolchain } from '../simulator-di
 import { buildSimulatorInput } from './build.ts';
 
 const INPUT_REASONS = {
+  // AX could not distinguish a placeholder from a real value.
+  ambiguousClear: { reason: 'clear-placeholder-ambiguous' },
   // A secure edit failed. Do not copy any helper diagnostics into the error.
   secure: { reason: 'secure-edit-failed' },
   // The contact requires a local simulator.
@@ -93,7 +95,10 @@ export async function sendSimulatorContact(contact: SimulatorContact): Promise<v
   await sendPlan(contact, contactPlan(contact), contact.points.at(-1)!.ms);
 }
 
-export async function sendSimulatorEdit(target: InputTarget, plan: TextPlan): Promise<void> {
+export async function sendSimulatorEdit(
+  target: InputTarget & Required<Pick<InputTarget, 'beforeDispatch'>>,
+  plan: TextPlan,
+): Promise<void> {
   if (!validTarget(target))
     throw notSent(new AppError('INVALID_ARGS', 'Native typing requires a simulator and process.'));
   const secure = 'fill' in plan && plan.fill.secure;
@@ -138,6 +143,18 @@ async function sendPlan(
   const report = await runHelper(contact, { binary, toolchain, plan, durationMs });
   if (signal?.aborted) throw failureOf(report, canceled({ delivery: report.delivery }));
   if (report.ok && report.delivery === expected) return report;
+  if (secure && report.delivery === 'none' && report.reason === INPUT_REASONS.ambiguousClear.reason)
+    throw notSent(
+      new AppError(
+        'COMMAND_FAILED',
+        'Cannot distinguish an empty field from text matching its placeholder.',
+        {
+          reason: INPUT_REASONS.ambiguousClear.reason,
+          retriable: false,
+          delivery: 'none',
+        },
+      ),
+    );
   const message = secure ? 'Secure text input failed.' : report.message;
   throw failureOf(
     report,

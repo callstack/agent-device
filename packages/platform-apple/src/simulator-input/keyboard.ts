@@ -31,8 +31,12 @@ export function bindNativeKeyboard(
   owner: (
     app?: string,
     surface?: string,
-  ) => Promise<{ pid: number; viewport: Rect; snapshot: SnapshotResult }>,
-  send: (pid: number, plan: KeyboardPlan) => Promise<void>,
+  ) => Promise<{
+    pid: number;
+    viewport: Rect;
+    snapshot: SnapshotResult;
+    send(plan: KeyboardPlan): Promise<void>;
+  }>,
   signal: AbortSignal,
 ): KeyboardRuntimeOperations {
   const keyboardOwner = (input: KeyboardActionInput) =>
@@ -50,9 +54,9 @@ export function bindNativeKeyboard(
         ),
         'no',
       );
-    const { pid, snapshot } = await keyboardOwner(input);
+    const { pid, snapshot, send } = await keyboardOwner(input);
     const field = focusedField(snapshot, pid);
-    await send(pid, { field, key });
+    await send({ field, key });
   }
   function keyboardVisible({ keyboard }: SnapshotResult) {
     if (
@@ -76,7 +80,7 @@ export function bindNativeKeyboard(
       visible: keyboardVisible((await keyboardOwner(input)).snapshot),
     }),
     keyboardDismiss: async (input) => {
-      const { pid, snapshot, viewport } = await keyboardOwner(input);
+      const { pid, snapshot, viewport, send } = await keyboardOwner(input);
       if (!keyboardVisible(snapshot))
         return { kind: 'mechanism', wasVisible: false, visible: false, dismissed: false };
       const field = focusedField(snapshot, pid);
@@ -93,7 +97,7 @@ export function bindNativeKeyboard(
           ),
           'no',
         );
-      await send(pid, {
+      await send({
         field,
         dismissKey: {
           width: viewport.width,

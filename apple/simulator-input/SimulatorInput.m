@@ -756,7 +756,10 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
       outcome.failure = fail(@"unavailable", @"text input requires the accessibility runtime");
       return reportLine(outcome);
     }
-    outcome = plan[@"field"] ? sendFieldKey(plan) : sendFieldText(plan);
+    if (deadline > nowMs())
+      outcome = plan[@"field"] ? sendFieldKey(plan, deadline) : sendFieldText(plan, deadline);
+    if ([outcome.delivery isEqual:@"none"] && nowMs() >= deadline)
+      outcome.failure = fail(@"receiver-expired", @"the field check expired; nothing was sent");
     *ready = !outcome.failure.reason;
     return reportLine(outcome);
   }
