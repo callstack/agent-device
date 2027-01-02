@@ -544,7 +544,6 @@ static Outcome sendContact(void) {
   atomic_store(&shared.lifted, false);
   atomic_store(&shared.expected, [plan[@"expectedPid"] intValue]);
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-  // Establish the AX connection before the timed foreground check in perform.
   if (elementPid(ask(NSClassFromString(@"AXElement"), "primaryApp")) != atomic_load(&shared.expected)) {
     outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
   } else {
@@ -714,7 +713,10 @@ int main(int argc, char **argv) {
       supervisor = getppid();
       // Only the link stops the child, so that it hears one voice.
       for (int index = 0; index < 3; index++) signal(stops[index], SIG_IGN);
-      if (resolveFunctions() || !observeDelivery() || !sendAll(kLink, "P", 1)) _exit(1);
+      if (resolveFunctions() || !observeDelivery()) _exit(1);
+      // Connect to AX outside the receiver deadline. Only the reads per contact establish ownership.
+      (void)ask(NSClassFromString(@"AXElement"), "primaryApp");
+      if (!sendAll(kLink, "P", 1)) _exit(1);
       while (true) {
         @autoreleasepool {
           atomic_store(&finished, false);
