@@ -52,6 +52,19 @@ describe('capture-scoped screen refusals', () => {
       consequence: 'bridge-preparation',
     });
   });
+
+  test('application-server-unavailable is capture-scoped only while launching', () => {
+    const failure = { kind: 'transport-failure', code: 'application-server-unavailable' } as const;
+    expect(bridgeFailureDisposition(failure, true)).toEqual({
+      scope: 'capture',
+      code: 'application-server-unavailable',
+      consequence: 'application-launching',
+    });
+    expect(bridgeFailureDisposition(failure, false)).toEqual({
+      scope: 'generation',
+      code: 'application-server-unavailable',
+    });
+  });
 });
 
 describe('surface host refusals', () => {

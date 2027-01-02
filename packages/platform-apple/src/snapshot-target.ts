@@ -26,6 +26,11 @@ const TARGET_IDENTITY_TIMEOUT_MS = 3_000;
 const TARGET_DISCOVERY_WAIT_MS = 1_500;
 /** Overall deadline of one discovery (both simctl probes and the `ps` identity read). */
 const TARGET_DISCOVERY_TIMEOUT_MS = 15_000;
+/**
+ * How long after its process started an app counts as launching. `ps` truncates the start time to a
+ * whole second, so the window can end up to 1 s early.
+ */
+const TARGET_LAUNCH_WINDOW_MS = 5_000;
 const SIMULATOR_TARGET_REASONS = {
   // The wait ran out while the discovery of the app's simulator process was still running.
   discoveryPending: { reason: 'simulator-target-discovery-pending' },
@@ -144,6 +149,12 @@ export function isSimulatorTargetDiscoveryPending(error: unknown): boolean {
     error instanceof AppError &&
     error.details?.reason === SIMULATOR_TARGET_REASONS.discoveryPending.reason
   );
+}
+
+/** Whether the target's process started within the launch window; an unreadable or future start time is not proof. */
+export function isSimulatorTargetLaunching(target: SimulatorSnapshotTarget, now: number): boolean {
+  const startedAt = Date.parse(`${target.processStartTime} UTC`);
+  return startedAt <= now && now - startedAt < TARGET_LAUNCH_WINDOW_MS;
 }
 
 /** Whether a resolver failure says the app has no running process, not that discovery failed. */

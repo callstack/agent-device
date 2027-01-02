@@ -13,6 +13,7 @@ import type { SnapshotSourceFailure } from './source-channel.ts';
  * fallback warning carries (#3874, #3895).
  */
 export type CaptureScopedConsequence =
+  | 'application-launching'
   | 'bridge-preparation'
   | 'bridge-read-busy'
   | 'coordinate-space-unresolved'
@@ -76,6 +77,14 @@ const CAPTURE_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = n
   ['keyboard-focus-outside-tree', 'keyboard-focus-outside-tree'],
 ]);
 
+/**
+ * Refusals a starting app gives before it can be read. They speak for one capture only while the
+ * channel proves the app was just launched; on an older process they retire the generation.
+ */
+const LAUNCH_SCOPED_REFUSALS: ReadonlyMap<string, CaptureScopedConsequence> = new Map([
+  ['application-server-unavailable', 'application-launching'],
+]);
+
 const RUNNER_SESSION_SCOPED: ReadonlySet<string> = new Set(['bridge-reader-wedged']);
 
 /**
@@ -85,7 +94,10 @@ const RUNNER_SESSION_SCOPED: ReadonlySet<string> = new Set(['bridge-reader-wedge
  * the guest, and an unknown code must not quietly keep a generation on a path that just refused
  * it. Do not widen the default; classify a new known refusal in the table.
  */
-export function bridgeFailureDisposition(failure: SnapshotSourceFailure): BridgeFailureDisposition {
+export function bridgeFailureDisposition(
+  failure: SnapshotSourceFailure,
+  launching = false,
+): BridgeFailureDisposition {
   if (RUNNER_SESSION_SCOPED.has(failure.code)) {
     return { scope: 'runner-session', code: failure.code };
   }
@@ -101,7 +113,9 @@ export function bridgeFailureDisposition(failure: SnapshotSourceFailure): Bridge
       surfaceHost,
     };
   }
-  const consequence = CAPTURE_SCOPED_REFUSALS.get(failure.code);
+  const consequence =
+    CAPTURE_SCOPED_REFUSALS.get(failure.code) ??
+    (launching ? LAUNCH_SCOPED_REFUSALS.get(failure.code) : undefined);
   if (consequence) {
     return { scope: 'capture', code: failure.code, consequence };
   }
