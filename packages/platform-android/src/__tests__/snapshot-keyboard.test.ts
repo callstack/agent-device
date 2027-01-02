@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { androidSnapshotKeyboardFromTree } from '../snapshot.ts';
+import { androidSnapshotKeyboardFromTree } from '../snapshot-keyboard.ts';
 import { parseUiHierarchyXml } from './ui-hierarchy-fixtures.ts';
 
 const APP_WINDOW =
