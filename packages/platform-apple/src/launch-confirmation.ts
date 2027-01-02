@@ -16,7 +16,6 @@ import {
   readGuestSimulatorPreferences,
   readHostSimulatorPreferences,
 } from './core/simulator-preferences.ts';
-import { hasScopedAppleToolProvider } from './core/tool-provider.ts';
 import {
   isRunnerMainThreadTimeoutError,
   RUNNER_READY_PREFLIGHT_TIMEOUT_MS,
@@ -76,15 +75,14 @@ const SIMCTL_APPROVAL_PREFIX = 'com.apple.CoreSimulator.CoreSimulatorBridge-->';
  * Whether iOS still has to ask before it opens the launch URL: it records the app the user approved
  * for each scheme, and asks again only for another app. The record outlives an uninstalled app. A
  * simulator with no record yet has approved nothing. Apple's own apps open without asking and leave
- * no record. A scoped tool provider's simulator cannot be read from this host, so nothing is
- * expected of it.
+ * no record.
  */
 export async function expectsLaunchConfirmation(
   device: DeviceInfo,
   { url, appBundleId }: LaunchConfirmationTarget,
   signal: AbortSignal,
 ): Promise<boolean> {
-  if (appBundleId.startsWith('com.apple.') || hasScopedAppleToolProvider()) return false;
+  if (appBundleId.startsWith('com.apple.')) return false;
   // The record keeps the scheme as the URL spelled it, and iOS asks again for another casing.
   const approval = `${SIMCTL_APPROVAL_PREFIX}${url.slice(0, url.indexOf(':'))}`;
   const recorded = await readHostSimulatorPreferences(device, SCHEME_APPROVAL_DOMAIN);
