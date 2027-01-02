@@ -100,6 +100,7 @@ runs:
       run: |
         pnpm exec vitest run \
           packages/platform-apple/src/snapshot-source/cache-native-runtime.test.ts \
+          packages/platform-apple/src/simulator-input/build-native.test.ts \
           packages/platform-apple/src/simulator-native-only-supervisor.test.ts \
           packages/platform-apple/src/simulator-display/reader-native.test.ts \
           packages/platform-apple/src/foldable/fold-helper-cache.test.ts \
