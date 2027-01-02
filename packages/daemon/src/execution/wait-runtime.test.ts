@@ -54,7 +54,8 @@ const testCreateCommandSurface = commandSurfaceWithMembers((config) => ({
         });
       }
       return {
-        kind: target.kind === 'ref' ? 'text' : target.kind,
+        kind:
+          target.kind === 'ref' ? 'text' : target.kind === 'absent-text' ? 'absent' : target.kind,
         waitedMs: 0,
         ...(target.kind === 'text' || target.kind === 'ref' ? { text: 'Ready' } : {}),
         ...(target.kind === 'selector' || target.kind === 'absent'
