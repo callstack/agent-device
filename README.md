@@ -46,13 +46,23 @@ Run `doctor` yourself before you hand the CLI to an agent. `help workflow` links
 
 ### Cursor plugin manifest
 
-The [Cursor-format manifest](.cursor-plugin/plugin.json) points to five [skills](skills/): device automation, iOS simulators, Android emulators, exploratory testing, and parallel testing on iOS and Android. Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
+The [Cursor-format manifest](.cursor-plugin/plugin.json) loads the [skills directory](skills/). Install the agent-device CLI separately where the agent runs. Loading the plugin in Cursor and Grok Build is unverified.
 
 With your app installed on a local simulator, try this prompt:
 
 > Use agent-device to open my app on the local iOS simulator. Check the sign-in screen and save a screenshot. If no simulator is available, stop.
 
 Local use needs no DeviceRouter account. For paid hosted sessions, see [Cloud devices with DeviceRouter](#cloud-devices-with-devicerouter).
+
+### Test an app without a local device
+
+Install the [cloud-mobile skill](skills/cloud-mobile/SKILL.md) to use one hosted iOS simulator or Android emulator. Try this prompt to check your setup without spending credit.
+
+```bash
+npx skills add callstack/agent-device --skill cloud-mobile
+```
+
+> Use /cloud-mobile to plan a test of my iOS app from Linux. Check whether my build works on a simulator. Stop before signing in, uploading a build or booking a device.
 
 ### Test iOS and Android apps in parallel
 
