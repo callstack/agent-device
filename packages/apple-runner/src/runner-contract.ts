@@ -25,9 +25,6 @@ import { getRequestSignal, isRequestCanceled } from './host.ts';
 export const COMMAND_ALREADY_FINISHED_RUNNER_CODE: RunnerTableErrorCode =
   'COMMAND_ALREADY_FINISHED';
 
-/** The longest readiness preflight a ready runner session pays before a conservative command. */
-export const RUNNER_READY_PREFLIGHT_TIMEOUT_MS = 1_000;
-
 /**
  * The runner's own code for a command it refused because abandoned main-thread work has occupied it
  * past the wedge threshold (#1105). Like `RUNNER_BUSY`, the refused command never ran.
