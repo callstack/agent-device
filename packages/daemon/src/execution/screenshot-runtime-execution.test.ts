@@ -938,3 +938,50 @@ test('a request screen mask reaches the bound simulator capture without changing
     expect(fixture.captureScreenshot.mock.lastCall?.[0].options?.screenMask).toBe(screenMask);
   }
 });
+
+test.each([1, 2])(
+  'simulator overlays use the whole display at %ix for a smaller window',
+  async (density) => {
+    const rect = { x: 42, y: 161, width: 298, height: 24 };
+    const fixture = screenshotRuntimeFixture({
+      onCapture: ({ outPath }) => {
+        writeSolidPng(outPath, 466 * density, 678 * density);
+        return { simulatorCaptureSource: 'simctl' };
+      },
+      snapshotResult: () => ({
+        backend: 'xctest',
+        nodes: [
+          { index: 0, type: 'Application', rect: { x: 0, y: 0, width: 381, height: 678 } },
+          { index: 1, parentIndex: 0, type: 'TextField', label: 'Username', hittable: true, rect },
+        ],
+      }),
+    });
+    const session = makeSession('ios', { device: IOS_SIMULATOR });
+    const outPath = path.join(mkdtempForTestSync('panel-overlay'), 'shot.png');
+    const req = screenshotRequest({
+      positionals: [outPath],
+      flags: { overlayRefs: true, screenshotPixelDensity: density },
+    });
+    const resolved = await resolveScreenshotGenericExecution({
+      hostCwd: process.cwd(),
+      createCommandSurface: testCreateCommandSurface,
+      platformServices: daemonPlatformServicesFixture(),
+      req,
+      session,
+      inspectFacts: fixture.inspectFacts,
+      bindDevice: fixture.bindDevice,
+    });
+    const result = await executeResult(resolved, session, req);
+    expect(result.overlayRefs).toContainEqual(
+      expect.objectContaining({
+        rect,
+        overlayRect: {
+          x: 42 * density,
+          y: 161 * density,
+          width: 298 * density,
+          height: 24 * density,
+        },
+      }),
+    );
+  },
+);

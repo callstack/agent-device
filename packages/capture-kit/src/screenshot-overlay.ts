@@ -49,6 +49,7 @@ type OverlayCandidate = Omit<ScreenshotOverlayRef, 'center'> & {
 
 export async function annotateScreenshotWithRefs(params: {
   screenshotPath: string;
+  displayDensity?: number;
   snapshot: SnapshotState;
   maxRefs?: number;
 }): Promise<ScreenshotOverlayRef[]> {
@@ -58,6 +59,7 @@ export async function annotateScreenshotWithRefs(params: {
   const png = await decodePngAsync(screenshotBuffer, 'screenshot');
   const overlayRefs = buildScreenshotOverlayRefs(params.snapshot, png.width, png.height, {
     maxRefs: params.maxRefs,
+    displayDensity: params.displayDensity,
   });
 
   for (const overlayRef of overlayRefs) {
@@ -72,9 +74,13 @@ export function buildScreenshotOverlayRefs(
   snapshot: SnapshotState,
   screenshotWidth: number,
   screenshotHeight: number,
-  options: { maxRefs?: number } = {},
+  options: { maxRefs?: number; displayDensity?: number } = {},
 ): ScreenshotOverlayRef[] {
-  const snapshotBounds = resolveSnapshotBounds(snapshot.nodes);
+  // A simulator display capture includes the space outside a windowed app.
+  const density = options.displayDensity;
+  const snapshotBounds = density
+    ? { x: 0, y: 0, width: screenshotWidth / density, height: screenshotHeight / density }
+    : resolveSnapshotBounds(snapshot.nodes);
 
   const nodeByIndex = buildSnapshotNodeMap(snapshot.nodes);
   const descendantLabels = buildDescendantOverlayLabels(snapshot.nodes, nodeByIndex);

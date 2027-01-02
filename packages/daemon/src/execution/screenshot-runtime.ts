@@ -241,6 +241,12 @@ async function executeScreenshot(
       ...(crop ? { crop } : {}),
     });
     const warnings = [...(captured.warnings ?? []), ...(crop?.run?.warnings ?? [])];
+    const metadata = await readScreenshotResultMetadata({
+      device: session.device,
+      path: captured.path,
+      requestedPixelDensity: flags?.screenshotPixelDensity,
+      scale: flags?.screenshotScale,
+    });
     const result = {
       ...captured,
       ...(warnings.length > 0 ? { warnings } : {}),
@@ -249,15 +255,15 @@ async function executeScreenshot(
         cropOn: params.cropOn,
         captureSnapshot: runtime.captureSnapshot,
         screenshotPath: captured.path,
+        displayDensity:
+          captured.simulatorCaptureSource === 'simctl' ||
+          captured.simulatorCaptureSource === 'display'
+            ? metadata.pixelDensity
+            : undefined,
         logPath: params.logPath,
         dispatchContext: params.dispatchContext,
       })),
-      ...(await readScreenshotResultMetadata({
-        device: session.device,
-        path: captured.path,
-        requestedPixelDensity: flags?.screenshotPixelDensity,
-        scale: flags?.screenshotScale,
-      })),
+      ...metadata,
     };
     return reservation
       ? await commitScreenshot(reservation, result, {
@@ -340,6 +346,7 @@ async function screenshotOverlayRefsField(
     cropOn: string | undefined;
     captureSnapshot: BoundScreenshotRuntime['captureSnapshot'];
     screenshotPath: string;
+    displayDensity?: number;
     logPath: string;
     dispatchContext: DaemonCommandContext;
   }>,
@@ -351,6 +358,7 @@ async function screenshotOverlayRefsField(
       session,
       logPath: params.logPath,
       screenshotPath: params.screenshotPath,
+      displayDensity: params.displayDensity,
       dispatchContext: params.dispatchContext,
       captureSnapshot,
     }),
@@ -366,6 +374,7 @@ async function annotateScreenshotWithSessionRefs(
     session: SessionState;
     logPath: string;
     screenshotPath: string;
+    displayDensity?: number;
     dispatchContext: DaemonCommandContext;
     captureSnapshot: NonNullable<BoundScreenshotRuntime['captureSnapshot']>;
   }>,
@@ -392,6 +401,7 @@ async function annotateScreenshotWithSessionRefs(
   setSessionSnapshot(session, overlaySnapshot);
   return await annotateScreenshotWithRefs({
     screenshotPath: params.screenshotPath,
+    displayDensity: params.displayDensity,
     snapshot: overlaySnapshot,
   });
 }
