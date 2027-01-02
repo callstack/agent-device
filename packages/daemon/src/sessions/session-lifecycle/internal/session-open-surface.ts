@@ -169,6 +169,9 @@ function projectLaunchConfirmation(
     case undefined:
       if (!outcome.launchConfirmationProbeFailure) return undefined;
       result.launchConfirmationProbeFailure = outcome.launchConfirmationProbeFailure;
+      if (outcome.launchConfirmationProbeFailure === 'unsupported') {
+        return 'This backend cannot inspect launch prompts. Check the Simulator for a prompt before retrying the URL.';
+      }
       return (
         `agent-device could not read whether ${platform} is asking to confirm the launch URL, so the launch ` +
         'URL may still be held by a prompt. Check with `alert get` before retrying.'

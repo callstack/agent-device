@@ -67,8 +67,8 @@ test('media add finds a photo in the home directory for a remote daemon', async 
 });
 
 test.for([
-  ['a missing file', undefined, 'Photo not found'],
-  ['a file that is not a photo', Buffer.from('hello'), 'Not a JPEG or PNG photo'],
+  ['a missing file', undefined, 'File not found'],
+  ['a text file', Buffer.from('hello'), 'Not a JPEG, PNG, MP4 or MOV file'],
 ] as const)('media add uploads nothing for %s', async ([_label, content, message], context) => {
   if (await skipWhenLoopbackUnavailable(context)) return;
   const { prepared, uploads } = await prepareMediaAdd('receipt.png', content);

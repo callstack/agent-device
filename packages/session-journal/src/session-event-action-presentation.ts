@@ -36,7 +36,7 @@ const FIXED_ACTION_SUMMARIES: Readonly<Record<string, string>> = {
   [PUBLIC_COMMANDS.appSwitcher]: 'Opened app switcher',
   [PUBLIC_COMMANDS.actionButton]: 'Pressed Action Button',
   [PUBLIC_COMMANDS.shake]: 'Shook the device',
-  [PUBLIC_COMMANDS.media]: 'Added a photo to the gallery',
+  [PUBLIC_COMMANDS.media]: 'Added a photo or video to the gallery',
 };
 
 export function buildStructuredActionSummary(action: SessionAction): string | undefined {

@@ -13,11 +13,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export function checkout(files: Record<string, string> = {}) {
+function buildRepository() {
   const cwd = mkdtempForTestSync('build-repo-');
   const home = path.join(cwd, '.git');
   const env = { PATH: process.env.PATH, HOME: home, AGENT_DEVICE_HOME: home };
-  const git = (...args: string[]) => runCmdSync('git', args, { cwd, env });
+  return { cwd, env };
+}
+
+export function checkout(files: Record<string, string> = {}) {
+  const host = buildRepository();
+  const { cwd } = host;
+  const git = (...args: string[]) => runCmdSync('git', args, host);
   const write = (file: string, data: string) => fs.writeFileSync(path.join(cwd, file), data);
   git('init', '-q');
   for (const [name, bytes] of Object.entries(files)) write(name, bytes);
@@ -25,7 +31,6 @@ export function checkout(files: Record<string, string> = {}) {
   const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
   git(...author, 'commit', '--allow-empty', '-qm', 'initial');
   const controller = new AbortController();
-  const host = { cwd, env };
   const preview = (extra: string[] = []) =>
     withBuildSource(host, extra, controller.signal, async (data) => data);
   return { host, git, write, preview, controller, cwd };
@@ -50,8 +55,12 @@ export function fakeBuilder(
   return buildHost();
 }
 
+// The suite owns the template's lifetime. Each caller mutates its own Git index and home.
+let template: string | undefined;
 export function buildHost() {
-  const { host } = checkout({ app: 'source', '.env': 'omitted' });
+  template ??= checkout({ app: 'source', '.env': 'omitted' }).cwd;
+  const host = buildRepository();
+  fs.cpSync(template, host.cwd, { recursive: true });
   return { ...host, env: { ...host.env, FIXTURE: 'fixture-value', DEVICE: 'unrelated' } };
 }
 

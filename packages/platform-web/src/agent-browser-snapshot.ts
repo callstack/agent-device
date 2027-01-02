@@ -409,6 +409,7 @@ function snapshotNodeFromLine(
     value: extractValue(line) ?? readMetadataString(metadata, ['value']),
     depth,
     ...(checked ? { checked: checked === 'mixed' ? 'mixed' : checked === 'true' } : {}),
+    ...(/(?:^|,\s*)selected(?=,|$)/.test(annotation) ? { selected: true } : {}),
     enabled:
       readMetadataBoolean(metadata, ['enabled']) ??
       (/\bdisabled\b/i.test(annotation) ? false : undefined),

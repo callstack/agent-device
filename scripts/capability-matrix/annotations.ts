@@ -709,7 +709,7 @@ export const MATRIX_SECTIONS = defineSections([
       },
       {
         id: 'media',
-        label: 'Add a photo to the gallery',
+        label: 'Add a photo or video to the gallery',
         commands: ['media'],
         link: docs('commands', 'photo-gallery'),
         note: 'Android needs version 11 or newer, with the main user in the foreground.',

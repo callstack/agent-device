@@ -71,7 +71,7 @@ test('sends simctl a copy named after the content and removes the copy', async (
   });
 
   await expect(
-    runtime.addMedia({ path: source, name: 'my receipt', extension: 'png' }),
+    runtime.addMedia({ path: source, name: 'my receipt', kind: 'photo', extension: 'png' }),
   ).resolves.toEqual({ fileName: 'my receipt.png' });
 
   expect(runtime.sent).toEqual([['addmedia', simulator.id, sentPath]]);
@@ -89,6 +89,7 @@ test.each([
   const { fileName } = await runtime.addMedia({
     path: photoWithoutExtension(),
     name,
+    kind: 'photo',
     extension: 'jpg',
   });
 
@@ -105,10 +106,15 @@ test('reports a simctl failure and still removes the copy', async () => {
   });
 
   await expect(
-    runtime.addMedia({ path: photoWithoutExtension(), name: 'receipt', extension: 'jpg' }),
+    runtime.addMedia({
+      path: photoWithoutExtension(),
+      name: 'clip',
+      kind: 'video',
+      extension: 'mp4',
+    }),
   ).rejects.toMatchObject({
     code: 'COMMAND_FAILED',
-    message: 'Adding the photo to the simulator failed',
+    message: 'Adding the video to the simulator failed',
     details: { exitCode: 134 },
   });
   expect(fs.existsSync(path.dirname(sentPath))).toBe(false);

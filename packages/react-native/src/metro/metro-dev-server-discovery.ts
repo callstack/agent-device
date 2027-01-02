@@ -64,6 +64,8 @@ export const METRO_OPEN_REASONS = {
 export const METRO_RELOAD_REASONS = {
   // No dev server is bound to the session and none was found for its app; nothing was reloaded.
   devServerUnresolved: { reason: 'metro_dev_server_unresolved' },
+  // The dev server answered that no app is connected to it; nothing was reloaded.
+  noAppConnected: { reason: 'metro_no_app_connected' },
 } as const satisfies ReasonTable<'metro reload'>;
 
 const SIMULATOR_DEVICES_ROOT = 'Library/Developer/CoreSimulator/Devices';

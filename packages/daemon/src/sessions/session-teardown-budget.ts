@@ -4,6 +4,10 @@ import { isWebSession } from './web-session-names.ts';
 export const DAEMON_SESSION_TEARDOWN_TIMEOUT_MS = 5_000;
 export const SCREEN_RECORDING_SESSION_TEARDOWN_BUDGET_MS = 11_000;
 export const WEB_BROWSER_SESSION_TEARDOWN_BUDGET_MS = 30_000;
+export const LONGEST_SESSION_TEARDOWN_MS =
+  DAEMON_SESSION_TEARDOWN_TIMEOUT_MS +
+  SCREEN_RECORDING_SESSION_TEARDOWN_BUDGET_MS +
+  WEB_BROWSER_SESSION_TEARDOWN_BUDGET_MS;
 
 /** Resolves the cleanup wait budget for the resources an existing session owns. */
 export function resolveDaemonSessionTeardownTimeoutMs(session: SessionState): number {

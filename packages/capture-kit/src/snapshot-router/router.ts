@@ -46,7 +46,21 @@ import {
  * layering rule in `scripts/layering` holds that.
  */
 
-type SnapshotFallback = (input: CaptureSnapshotInput) => Promise<SnapshotResult>;
+/**
+ * Why the route left its first source, for an owner whose fallback refuses instead of capturing.
+ * `retriable` says the refusal described the screen at that moment, and `error` is the failure that
+ * stopped target resolution.
+ */
+export type SnapshotFallbackCause = Readonly<{
+  code: string;
+  retriable?: boolean;
+  error?: unknown;
+}>;
+
+type SnapshotFallback = (
+  input: CaptureSnapshotInput,
+  cause: SnapshotFallbackCause,
+) => Promise<SnapshotResult>;
 
 /** Why this capture left the bridge: a system surface the bridge cannot see was on screen. */
 const SYSTEM_SURFACE_PRESENTED = 'system-surface-presented';
@@ -143,6 +157,11 @@ export type SnapshotSourceChannel<Target extends SnapshotRouteTarget> = Readonly
     device: DeviceInfo,
     execution: Readonly<{ requestId?: string }>,
   ): Promise<boolean>;
+  /**
+   * Whether `device` has a second source. Without one, a failure opens no circuit: a skipped read
+   * would save nothing and hide the reason. Absent means every device has one.
+   */
+  hasFallbackSource?(device: DeviceInfo): boolean;
   /** Whether an observe-only capture may use this source; when not, it goes to the direct fallback. */
   observeOnlySupported: boolean;
   /**
@@ -245,6 +264,10 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       const probeResult = await readSurfaceForeground(device, input, signal, surfaceForeground);
       const circuit = circuitForProbe(startingCircuit, probeResult, device);
       const { foreground } = probeResult;
+      const disabledGenerations =
+        channel.hasFallbackSource?.(device) === false
+          ? new Set<string>()
+          : circuit.disabledGenerations;
       const captureBridgeDisabled = (target: SnapshotRouteTarget) => isDisabledIn(circuit, target);
       if (foreground !== 'background' && foreground !== 'unknown') {
         return await settleFallback(device, input, fallback, {
@@ -280,6 +303,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
           lineage: appLineage(device.id, input),
           reason,
           residue: [unknownGenerationResidue()],
+          error,
         });
       }
       if (captureBridgeDisabled(target)) {
@@ -292,7 +316,8 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
       }
 
       // A proof names the process the caller proved; a relaunch since then is a different owner.
-      if (proof && target.pid !== proof.pid) return await fallback(input);
+      if (proof && target.pid !== proof.pid)
+        return await fallback(input, { code: 'foreground-owner-changed' });
       const request = requestFor(input);
       const outcome = await source.acquire({
         target,
@@ -325,7 +350,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
           fallbackIdentity,
           outcome.failure,
           disposition,
-          circuit.disabledGenerations,
+          disabledGenerations,
           channel.diagnostics,
         );
       }
@@ -346,7 +371,7 @@ export function createSnapshotRouter<Target extends SnapshotRouteTarget>(
           failure,
           // A tree the presenter cannot publish is app evidence, so it retires the generation.
           { scope: 'generation', code: failure.code },
-          circuit.disabledGenerations,
+          disabledGenerations,
           channel.diagnostics,
           error,
         );
@@ -607,7 +632,19 @@ type FallbackPlan =
       lineage: IosSnapshotLineage;
       reason: FallbackReason;
       residue?: readonly IosAcquisitionResidue[];
+      error?: unknown;
     }>;
+
+function fallbackCause(plan: FallbackPlan): SnapshotFallbackCause {
+  if (plan.kind === 'surface') return { code: SYSTEM_SURFACE_PRESENTED };
+  if (plan.kind !== 'reason') return { code: plan.kind };
+  const { reason, error } = plan;
+  return {
+    code: typeof reason === 'string' ? reason : reason.code,
+    ...(typeof reason !== 'string' && reason.scope === 'capture' ? { retriable: true } : {}),
+    ...(error === undefined ? {} : { error }),
+  };
+}
 
 async function settleFallback(
   device: DeviceInfo,
@@ -615,7 +652,7 @@ async function settleFallback(
   fallback: SnapshotFallback,
   plan: FallbackPlan,
 ): Promise<SnapshotResult> {
-  const result = await fallback(input);
+  const result = await fallback(input, fallbackCause(plan));
   if (plan.kind === 'direct') return result;
   if (plan.kind === 'off-route') {
     if (!result.systemSurface) return result;
@@ -761,6 +798,8 @@ function captureScopedFallbackWarning(code: string, consequence: CaptureScopedCo
       return `${thisCapture} while the bridge is still being prepared.`;
     case 'bridge-read-busy':
       return `${thisCapture} while an earlier bridge read was still running.`;
+    case 'foreground-registration':
+      return `${thisCapture}, while accessibility had no registered foreground owner.`;
     case 'foreground-ownership':
       return `${thisCapture}, while another surface owned the foreground.`;
     case 'tree-changed':
