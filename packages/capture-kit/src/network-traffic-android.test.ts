@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'vitest';
+import { test, vi } from 'vitest';
+import * as values from './network-traffic-value.ts';
 import { readRecentNetworkTrafficFromText } from './network-traffic.ts';
 
 test('preserves Android adjacent packet enrichment', () => {
@@ -78,4 +79,41 @@ test.each([
   const entry = readRequest(request, request, ...lines);
   assert.equal(entry.status, 200);
   assert.equal(entry.durationMs, 12);
+});
+
+test('overlapping Android request windows decode each JSON record only once', () => {
+  const lines = Array.from({ length: 18 }, (_, i) =>
+    JSON.stringify({ method: 'GET', url: `${url}/${i}`, status: 200 + i }),
+  );
+  const parse = vi.spyOn(values, 'parseEmbeddedNetworkJson');
+  try {
+    const { dump } = readRecentNetworkTrafficFromText(lines.join('\n'), {
+      path: 'app.log',
+      exists: true,
+      backend: 'android',
+      maxEntries: lines.length,
+    });
+    assert.deepEqual(
+      dump.entries.map((entry) => [entry.url, entry.status]),
+      lines.map((_, i) => [`${url}/${i}`, 200 + i]).reverse(),
+    );
+    assert.equal(parse.mock.calls.length, lines.length);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+test('a known Android packet gets its outcome without decoding unrelated URLs', () => {
+  const parse = vi.spyOn(values, 'parseEmbeddedNetworkJson');
+  try {
+    const { dump } = readRecentNetworkTrafficFromText(
+      [json, 'packet id 42 response code: 204 duration=8', `packet id 42 GET ${url}`].join('\n'),
+      { path: 'app.log', exists: true, backend: 'android', maxEntries: 1 },
+    );
+    assert.equal(dump.entries[0]?.status, 204);
+    assert.equal(dump.entries[0]?.durationMs, 8);
+    assert.ok(!parse.mock.calls.some(([line]) => line === json));
+  } finally {
+    parse.mockRestore();
+  }
 });

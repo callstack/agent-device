@@ -7,6 +7,7 @@ import type { NetworkDumpInput, NetworkRuntimeHost } from '@agent-device/contrac
 import type { LogBackend, NetworkEntry } from '@agent-device/contracts/observability';
 import type { HostEnvironment } from '@agent-device/kernel/source-value';
 import {
+  createAndroidJsonReader,
   enrichNetworkEntryFromAndroidLines,
   parseAndroidDurationMs,
   parseAndroidPacketId,
@@ -346,6 +347,7 @@ function scanNetworkWindow(
   windowOffset: number,
   shown?: ShownValue[],
 ): ScannedNetworkWindow {
+  const readAndroidJson = options.backend === 'android' ? createAndroidJsonReader() : undefined;
   const apple = isAppleBackend(options.backend);
   const cfNetworkConnections = apple ? indexCfNetworkConnections(lines) : undefined;
   const openingOutcomes =
@@ -364,7 +366,7 @@ function scanNetworkWindow(
       lines,
       i,
       windowOffset + i + 1,
-      options.backend,
+      readAndroidJson,
       limits.include,
       cfNetworkConnections,
       openingOutcomes,
@@ -431,7 +433,7 @@ function parseNetworkLine(
   lines: readonly string[],
   lineIndex: number,
   lineNumber: number,
-  backend: LogBackend | undefined,
+  readAndroidJson: ReturnType<typeof createAndroidJsonReader> | undefined,
   include: NetworkDump['include'],
   cfNetworkConnections: CfNetworkConnectionIndex | undefined,
   openingOutcomes: ReadonlyMap<number, CfNetworkOutcome> | undefined,
@@ -440,7 +442,9 @@ function parseNetworkLine(
 ): NetworkEntry | null {
   const line = lines[lineIndex]?.trim();
   if (!line) return null;
-  const maybeJson = parseEmbeddedNetworkJson(line);
+  const maybeJson = readAndroidJson
+    ? readAndroidJson(line, lineIndex)
+    : parseEmbeddedNetworkJson(line);
   const opened = parseNetworkIdentity(line, maybeJson);
   const outcome = opened ? openingOutcomes?.get(lineIndex) : undefined;
   const identity =
@@ -458,9 +462,9 @@ function parseNetworkLine(
     raw: line,
     line: lineNumber,
   };
-  if (backend === 'android') {
-    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (text) =>
-      parseNetworkUrl(text, parseEmbeddedNetworkJson(text)),
+  if (readAndroidJson) {
+    enrichNetworkEntryFromAndroidLines(result, lines, lineIndex, (text, index) =>
+      parseNetworkUrl(text, readAndroidJson(text, index)),
     );
   }
   applyNetworkProjection(result, line, maybeJson, include, shown);
