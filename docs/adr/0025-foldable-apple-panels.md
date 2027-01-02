@@ -790,12 +790,12 @@ Rejected alternatives:
 ## Amendment: read a single live simulator display (2026-12-25)
 
 This amendment limits the parallel table read and the scale probe to the standard capture path.
-After a resolved table identifies one integrated panel, the local default simulator set can use the live display for an unmasked, unnormalized iPhone or iPad screenshot at 1× or native density.
+After a resolved table identifies one integrated panel, a local simulator in the default or a custom device set can use the live display for an unmasked, unnormalized iPhone or iPad screenshot at 1× or native density.
 Use the frame's rotation and scale to save an upright image without a second CoreDevice read.
 
 | Condition | Required action |
 | --- | --- |
-| The local runtime reads a display | Require one integrated panel in the default simulator set. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory and the exact device UUID. |
+| The local runtime reads a display | Require one integrated panel. Refuse scoped tool and runner providers. Bind the reader to the selected developer directory, device set and exact device UUID. If the selected set is missing, never read from the default set. |
 | A request uses the reader | Hold the simulator status-bar lock. Verify the boot and port inventory. Check each screen's power and the lit panel's scale. Copy only visible opaque pixels from a supported surface. Discard a frame if the surface, screen or orientation changes during the read. |
 | The reader returns a frame | Check the sequence, byte limit, payload length and PNG signature. The reader enforces upright PNG dimensions. Keep paths on the host. Write only to the reserved destination. |
 | The reader reports an unsupported surface layout | Skip that device and toolchain until a later simulator boot is observed. Check for that boot at most once every 60 seconds. |

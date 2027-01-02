@@ -68,14 +68,21 @@ async function readNewestBootMs(
   const identities = await readProcessIdentities(pids, { timeoutMs: BOOT_PROBE_TIMEOUT_MS });
   const nowMs = Date.now();
   const suffix = path.sep + path.join(udid, 'data/var/run/launchd_bootstrap.plist');
+  let canonicalSet: string | undefined;
+  const matchesSet = (observed: string) => {
+    if (observed === setPath) return true;
+    try {
+      canonicalSet ??= realHostPathSync(setPath);
+      return realHostPathSync(observed) === canonicalSet;
+    } catch {
+      return false;
+    }
+  };
   let newest: number | undefined;
   for (const { command, startTime } of identities.values()) {
-    if (
-      !command ||
-      !startTime ||
-      !isLaunchdSimForDevice(command, setPath, suffix, realHostPathSync)
-    )
-      continue;
+    if (!command || !startTime) continue;
+    const observed = launchdSimulatorSet(command, suffix);
+    if (!observed || !matchesSet(observed)) continue;
     const startedAtMs = posixStartTimeMs(startTime);
     // A boot that begins after this instant is a host clock that moved underneath the probe, which
     // proves nothing about the device; the caller stays as cautious as it was before the probe.
@@ -85,21 +92,11 @@ async function readNewestBootMs(
   return newest;
 }
 
-function isLaunchdSimForDevice(
-  command: string,
-  setPath: string,
-  suffix: string,
-  realHostPathSync: (path: string) => string,
-): boolean {
+function launchdSimulatorSet(command: string, suffix: string): string | undefined {
   const [, executable, args] = /^(\S+)\s+(?:-c\s+)?(.+)$/.exec(command.trim()) ?? [];
-  if (!executable || !args || path.basename(executable) !== SIMULATOR_LAUNCHD_PROCESS) return false;
+  if (!executable || !args || path.basename(executable) !== SIMULATOR_LAUNCHD_PROCESS)
+    return undefined;
   const end = args.indexOf(suffix);
-  if (end <= 0 || !/^($|\s)/.test(args.slice(end + suffix.length))) return false;
-  const observed = args.slice(0, end);
-  if (observed === setPath) return true;
-  try {
-    return realHostPathSync(observed) === realHostPathSync(setPath);
-  } catch {
-    return false;
-  }
+  if (end <= 0 || !/^($|\s)/.test(args.slice(end + suffix.length))) return undefined;
+  return args.slice(0, end);
 }
