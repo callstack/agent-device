@@ -454,7 +454,7 @@ test.each([
 test('no coordinates are written until the sender is ready and the final check passes', async () => {
   const run = helper();
   const beforeDispatch = vi.fn(async () => {
-    assert.equal(run.sent().trim(), '{"prepare":true}');
+    assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
   });
   const contact = sendSimulatorContact({ ...TAP, beforeDispatch });
   await run.started;
@@ -474,7 +474,7 @@ test('failed preparation cannot dispatch a contact', async () => {
   await run.answer('');
   assert.equal((await result).details?.dispatched, 'no');
   assert.equal(beforeDispatch.mock.calls.length, 0);
-  assert.equal(run.sent().trim(), '{"prepare":true}');
+  assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
 });
 test('a refused final hit check closes the prepared sender without writing a plan', async () => {
   const run = helper();
@@ -491,7 +491,7 @@ test('a refused final hit check closes the prepared sender without writing a pla
   run.reply({ ok: true, delivery: 'none' });
   assert.equal(await result, refused);
   assert.equal(run.inputEnded(), true);
-  assert.equal(run.sent().trim(), '{"prepare":true}');
+  assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
   run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
 });
 
@@ -626,6 +626,6 @@ test('abort during a stalled receiver check stops preparation without dispatch',
   assert(isRequestCanceledError(error));
   assert.equal(error.details?.dispatched, 'no');
   assert.equal(run.inputEnded(), true);
-  assert.equal(run.sent().trim(), '{"prepare":true}');
+  assert.equal(run.sent().trim(), '{"prepare":true,"receiver":true}');
   run.exit.resolve({ stdout: '', stderr: '', exitCode: 0 });
 });

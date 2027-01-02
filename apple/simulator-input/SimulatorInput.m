@@ -316,7 +316,9 @@ static void dispatchCancel(void *context) {
   usleep(100000);
 }
 
-static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, CGSize screen, NSString *rotation) {
+typedef struct { uint64_t touchscreen; double receiverDeadline; } ContactOrder;
+
+static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t count, CGSize screen, NSString *rotation, double receiverDeadline) {
   Outcome outcome = {.delivery = @"none"};
   const ContactFrame from = points[0], to = points[count - 1];
   Class displays = NSClassFromString(@"CADisplay");
@@ -344,6 +346,8 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     outcome.failure = fail(@"stopped", @"no live supervisor granted the contact; nothing was sent");
   } else if (!frontDone || !start(watchFront, NULL)) {
     outcome.failure = fail(@"foreground-unproven", @"the foreground watcher could not start; nothing was sent");
+  } else if (receiverDeadline && nowMs() >= receiverDeadline) {
+    outcome.failure = fail(@"receiver-expired", @"the receiver check expired; nothing was sent");
   } else {
     // From here on the supervisor ends the contact if this process cannot.
     if (write(kLink, "D", 1) != 1) outcome.failure = fail(@"unavailable", @"the supervisor is gone; nothing was sent");
@@ -351,6 +355,8 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
       outcome.failure = superviseLinkLive(kLink, supervisor, &shared.stop)
         ? admitFront(nowMs() - checkedAt)
         : fail(@"stopped", @"the host stopped the contact; nothing was sent");
+      if (!outcome.failure.reason && receiverDeadline && nowMs() >= receiverDeadline)
+        outcome.failure = fail(@"receiver-expired", @"the receiver check expired; nothing was sent");
       if (outcome.failure.reason) write(kLink, "E", 1);
     }
   }
@@ -516,7 +522,9 @@ static void stopWatchers(Outcome outcome) {
 static Outcome sendContact(void) {
   Outcome outcome = {.delivery = @"none", .failure = fail(@"unavailable", @"the contact could not be prepared; nothing was sent")};
   CGSize screen;
-  if (!screenSize(&screen) || recv(kLink, &touchscreen, sizeof touchscreen, MSG_WAITALL) != sizeof touchscreen) return outcome;
+  ContactOrder order;
+  if (!screenSize(&screen) || recv(kLink, &order, sizeof order, MSG_WAITALL) != sizeof order) return outcome;
+  touchscreen = order.touchscreen;
   NSData *line = readLine(kLink);
   if (!line) return outcome;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
@@ -540,7 +548,7 @@ static Outcome sendContact(void) {
   if (elementPid(ask(NSClassFromString(@"AXElement"), "primaryApp")) != atomic_load(&shared.expected)) {
     outcome.failure = fail(@"foreground-changed", @"the expected app is not in front; nothing was sent");
   } else {
-    outcome = perform(client, points, count, screen, plan[@"rotation"] ?: @"rot0");
+    outcome = perform(client, points, count, screen, plan[@"rotation"] ?: @"rot0", order.receiverDeadline);
   }
   @synchronized (observer) {
     atomic_store(&shared.observing, false);
@@ -598,16 +606,21 @@ static BOOL sendAll(int link, const void *bytes, size_t length) {
   return YES;
 }
 
-typedef struct { pid_t pid; int link; } Sender;
+typedef struct { pid_t pid; int link; double receiverDeadline; } Sender;
 
 
 static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOOL *ready) {
   Outcome outcome = {.delivery = @"none"};
   size_t count = 0;
   NSDictionary *plan = [NSJSONSerialization JSONObjectWithData:line options:0 error:NULL];
-  if ([plan isEqual:@{@"prepare": @YES}]) {
+  const double deadline = worker->receiverDeadline;
+  worker->receiverDeadline = 0;
+  BOOL receiver = [plan isEqual:@{@"prepare": @YES, @"receiver": @YES}];
+  if (receiver || [plan isEqual:@{@"prepare": @YES}]) {
     if (!worker->pid) worker->pid = spawnSender(&worker->link);
     *ready = worker->pid > 0;
+    // The host reads the receiver only after this acknowledgement. Both processes share uptime.
+    if (*ready && receiver) worker->receiverDeadline = nowMs() + 100;
     if (!*ready) outcome.failure = fail(@"unavailable", @"touch sender did not start");
     return reportLine(outcome);
   }
@@ -655,7 +668,8 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   }
   const struct timeval limit = {.tv_sec = 2};
   setsockopt(link, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
-  NSMutableData *order = [NSMutableData dataWithBytes:&touchscreen length:sizeof touchscreen];
+  ContactOrder header = {.touchscreen = touchscreen, .receiverDeadline = deadline};
+  NSMutableData *order = [NSMutableData dataWithBytes:&header length:sizeof header];
   [order appendData:line];
   [order appendBytes:"\n" length:1];
   // No grant is possible if the order could not be written. Reap the idle sender directly.

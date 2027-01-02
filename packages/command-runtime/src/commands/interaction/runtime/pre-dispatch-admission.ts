@@ -313,6 +313,7 @@ async function refuseUnreachedTarget(
     const { toggleOwner } = resolved;
     const { receiver } = verdict;
     if (
+      verdict.innerSwitchVerified &&
       toggleOwner &&
       toggleOwner.identifier?.trim() &&
       receiver.type === 'Switch' &&
@@ -412,7 +413,7 @@ function unconfirmedReceiverRefusal(
     node,
     INTERACTION_ERROR_REASONS.targetReceiverUnconfirmed.reason,
     'could not be confirmed as the element a tap would reach.',
-    `${recovery} If it refuses again, inspect with screenshot. A coordinate press skips this check, so use one only at a point the screenshot shows uncovered.`,
+    `${recovery} If it refuses again, inspect with screenshot.`,
   );
 }
 

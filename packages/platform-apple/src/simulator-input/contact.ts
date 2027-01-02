@@ -370,7 +370,7 @@ async function runHelper(contact: SupervisorTarget, helper: Helper): Promise<Rep
   scope?.addEventListener('abort', stop, { once: true });
   try {
     if (contact.beforeDispatch) {
-      child.stdin?.write(`${PREPARE}\n`);
+      child.stdin?.write('{"prepare":true,"receiver":true}\n');
       await supervisor.waitForReply(line);
       const ack = readReport(output);
       if (!ack.ok || ack.delivery !== 'none') {

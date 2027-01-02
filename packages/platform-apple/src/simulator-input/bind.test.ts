@@ -239,7 +239,11 @@ test('the verified inner switch receives one press, but a change to the owner re
   const owner = { ...node, type: 'Switch', role: 'SwiftUI.AccessibilityNode' };
   const hit = { ...matchedHit, node: owner, touchMatch: 'inner-switch' as const };
   const b = setup({ nodes: [owner] }, hit);
-  await b.readTouchReceiver(probe);
+  const inner = { type: 'Switch', rect: { x: 10, y: 110, width: 50, height: 30 } };
+  expect(await b.readTouchReceiver({ ...probe, target: { point, node: inner } })).toMatchObject({
+    kind: 'other',
+    innerSwitchVerified: true,
+  });
   await b.tapPoint(tap);
   expect(delivered).toHaveBeenCalledTimes(1);
   await b.readTouchReceiver(probe);

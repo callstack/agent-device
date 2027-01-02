@@ -296,6 +296,7 @@ test.each([
 
 test.each([
   { name: 'the enclosing Toggle', change: {}, accepted: true },
+  { name: 'an unverified stock Toggle', change: {}, verified: false, accepted: false },
   { name: 'a renamed Toggle', change: { label: 'New' }, accepted: true },
   { name: 'a Toggle read without its label', change: { label: undefined }, accepted: true },
   {
@@ -318,11 +319,17 @@ test.each([
   { name: 'a covering button', change: { type: 'Button' }, accepted: false },
 ])(
   'the second hit on $name requires the same switch identity and frame',
-  async ({ change, accepted }) => {
+  async ({ change, accepted, verified = true }) => {
     const receiver = { type: 'Switch', identifier: 'wifi', label: 'Wi-Fi', rect: ROW, ...change };
     const { device, taps } = pressDevice(simulatorSnapshot(listTree(toggle({}))), {
       probeTouchReceiver: async (_context, { point }) =>
-        point.x === ROW_CENTER.x ? { kind: 'target' } : { kind: 'other', receiver },
+        point.x === ROW_CENTER.x
+          ? { kind: 'target' }
+          : {
+              kind: 'other',
+              receiver,
+              ...(verified ? { innerSwitchVerified: true as const } : {}),
+            },
     });
     const result = device.interactions.press(selector('id=wifi'), { session: 'default' });
     if (accepted) await result;

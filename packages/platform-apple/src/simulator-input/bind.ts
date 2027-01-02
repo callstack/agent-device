@@ -144,11 +144,14 @@ export function bindNativePress(
       const { identifier, label, type, rect } = proof.hit.node;
       if (!rect) refuse('receiver has no frame');
       pending = proof;
-      return classifyTouchReceiverReading(
+      const verdict = classifyTouchReceiverReading(
         { kind: 'measured', chain: [{ identifier, label, type, rect }] },
         input.target.node,
         input.target.parent,
       );
+      return verdict.kind === 'other' && proof.hit.touchMatch === 'inner-switch'
+        ? { ...verdict, innerSwitchVerified: true }
+        : verdict;
     },
     tapPoint: async ({ appBundleId, point, options, execution }) => {
       const prior = pending;

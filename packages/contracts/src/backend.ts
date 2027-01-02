@@ -39,7 +39,7 @@ export type AgentDeviceBackendPlatform = PublicPlatform;
  */
 export type TouchReceiverVerdict =
   | Readonly<{ kind: 'target' }>
-  | Readonly<{ kind: 'other'; receiver: TouchReceiverElement }>
+  | Readonly<{ kind: 'other'; receiver: TouchReceiverElement; innerSwitchVerified?: true }>
   | Readonly<{ kind: 'inapplicable' }>
   | Readonly<{ kind: 'unknown' }>;
 

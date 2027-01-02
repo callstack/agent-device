@@ -21,7 +21,7 @@ static void stamp(RunnerHIDEventRef event, uint64_t timestamp) {
   (void)event, (void)timestamp;
 }
 
-typedef enum { ChangedPanel, NoGrant, StopAfterDown, WrongDown, WrongLift, Delivered } Scenario;
+typedef enum { ChangedPanel, StaleReceiver, NoGrant, StopAfterDown, WrongDown, WrongLift, Delivered } Scenario;
 static Scenario scenario;
 static int peer;
 static NSMutableString *events;
@@ -74,7 +74,7 @@ static void checkContact(Scenario test, NSString *order, NSString *delivery, NSS
   }
   ContactFrame points[] = {{0, 1, {{10, 20}}}, {20, 1, {{10, 20}}}};
   CFTypeRef client = panelClient(kCFAllocatorDefault);
-  Outcome result = perform(client, points, 2, CGSizeMake(390, 844), @"rot0");
+  Outcome result = perform(client, points, 2, CGSizeMake(390, 844), @"rot0", test == StaleReceiver ? nowMs() - 1 : 0);
   @synchronized (observer) { atomic_store(&shared.observing, false); }
   stopWatchers(result);
   CFRelease(client);
@@ -120,6 +120,7 @@ static void verifyDispatch(void) {
   hid.dispatchEvent = recordDispatch;
   reportsTouchDown = YES;
   observer = [DeliveryObserver new];
+  checkContact(StaleReceiver, @"", @"none", @"receiver-expired");
   checkContact(NoGrant, @"", @"none", @"stopped");
   checkContact(StopAfterDown, @"DC", @"cancelled", @"stopped");
   checkContact(WrongDown, @"DC", @"cancelled", @"wrong-receiver");
