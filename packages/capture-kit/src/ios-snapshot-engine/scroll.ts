@@ -237,8 +237,8 @@ function applyScrollIndicatorReplacement(
   directions: { above: boolean; below: boolean },
 ): boolean {
   const derivedRect = deriveScrollableViewportRect(
-    (context.replacements.get(container.index) ?? container).rect,
-    indicator.rect,
+    context.replacements.get(container.index) ?? container,
+    indicator,
   );
   updateReplacement(context.replacements, container, (current) => ({
     rect: derivedRect ?? current.rect,
@@ -256,9 +256,11 @@ function mergeHiddenContentFlag(
 }
 
 function deriveScrollableViewportRect(
-  containerRect: RawSnapshotNode['rect'],
-  indicatorRect: RawSnapshotNode['rect'],
+  container: RawSnapshotNode,
+  indicator: RawSnapshotNode,
 ): RawSnapshotNode['rect'] | undefined {
+  const containerRect = container.rect;
+  const indicatorRect = indicator.rect;
   if (!containerRect || !indicatorRect) {
     return undefined;
   }
@@ -270,6 +272,13 @@ function deriveScrollableViewportRect(
     indicatorRect.y > containerRect.y + containerRect.height
   ) {
     return undefined;
+  }
+  // These indicators measure the moving thumb, which can cover only part of the viewport.
+  if (
+    container.role === 'RCTEnhancedScrollView' ||
+    /\b1\s+page$/i.test(indicator.label?.trim() ?? '')
+  ) {
+    return containerRect;
   }
   return {
     ...containerRect,

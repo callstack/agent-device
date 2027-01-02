@@ -25,6 +25,7 @@ import {
   runnerNodes,
   safariWebViewNodes,
   threadNodes,
+  thumbIndicatorNodes,
   viewport,
 } from './runner-presentation-fixtures.ts';
 
@@ -45,6 +46,28 @@ test('runner presentation clips rows to a scroll viewport derived from its indic
     result.nodes.some((node) => node.label === 'Offscreen'),
     false,
   );
+});
+
+test.each([
+  ['Vertical scroll bar, 1 page', 'UIScrollView'],
+  ['Vertical scroll bar, 5 pages', 'RCTEnhancedScrollView'],
+])('keeps the scroll viewport when %s on %s reports a thumb', (label, role) => {
+  const request = createIosSnapshotRequest({ interactiveOnly: true });
+  const result = presentIosSnapshot(
+    runnerInput(request, thumbIndicatorNodes(label, role)),
+    request,
+  );
+  const scrollView = result.nodes.find((node) => node.type === 'ScrollView');
+
+  assert.deepEqual(result.nodes.find((node) => node.label === 'Save')?.rect, {
+    x: 16,
+    y: 620,
+    width: 80,
+    height: 44,
+  });
+  assert.deepEqual(scrollView?.rect, { x: 0, y: 100, width: 402, height: 600 });
+  assert.equal(scrollView?.hiddenContentAbove, true);
+  assert.equal(scrollView?.hiddenContentBelow, true);
 });
 
 test('a text view scroll indicator inside a list does not clip the list to that text', () => {
