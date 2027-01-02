@@ -1,3 +1,4 @@
+import { readPngSize } from '@agent-device/capture-kit/png-size';
 import { isRemoteTempArtifactPath, normalizeTenantId } from '@agent-device/contracts/daemon-http';
 import path from 'node:path';
 import {
@@ -41,7 +42,10 @@ import {
   assertScreenshotCropPolicy,
 } from './screenshot-crop-target.ts';
 import { buildScreenshotCropWarnings, cropScreenshotToSelector } from './screenshot-crop.ts';
-import { annotateScreenshotWithRefs } from '@agent-device/capture-kit/screenshot-overlay';
+import {
+  annotateScreenshotWithRefs,
+  type OverlayDisplay,
+} from '@agent-device/capture-kit/screenshot-overlay';
 import {
   resolveBoundScreenshotRuntime,
   type BoundScreenshotRuntime,
@@ -137,6 +141,7 @@ export async function captureScreenshotArtifact(
     dispatchContext: DaemonCommandContext;
     captureScreenshot: BoundScreenshotRuntime['captureScreenshot'];
     crop?: ScreenshotCropBinding;
+    overlay?: ScreenshotOverlayRun;
   }>,
 ): Promise<CapturedScreenshot> {
   const { session, sessionName, outPath, dispatchContext } = params;
@@ -232,7 +237,9 @@ async function executeScreenshot(
         })
       : undefined;
   try {
+    const overlay: ScreenshotOverlayRun = {};
     const captured = await captureScreenshotArtifact({
+      overlay,
       createCommandSurface: params.createCommandSurface,
       session,
       sessionName: params.sessionName,
@@ -250,7 +257,7 @@ async function executeScreenshot(
         cropOn: params.cropOn,
         captureSnapshot: runtime.captureSnapshot,
         screenshotPath: captured.path,
-        displayDensity: simulatorOverlayDensity(captured.simulatorCaptureSource, flags),
+        display: overlay.display,
         logPath: params.logPath,
         dispatchContext: params.dispatchContext,
       })),
@@ -274,14 +281,20 @@ async function executeScreenshot(
   }
 }
 
-function simulatorOverlayDensity(
+type ScreenshotOverlayRun = { display?: OverlayDisplay };
+
+async function simulatorOverlayDisplay(
   source: SimulatorCaptureSource | undefined,
-  flags: CommandFlags | undefined,
-): number | undefined {
-  if (source !== 'simctl' && source !== 'display') return undefined;
-  return (
-    resolveScreenshotPixelDensity(flags?.screenshotPixelDensity) * (flags?.screenshotScale ?? 1)
-  );
+  flags: DaemonCommandContext,
+  path: string,
+): Promise<OverlayDisplay | undefined> {
+  if (!flags.overlayRefs || (source !== 'simctl' && source !== 'display')) return undefined;
+  const density = resolveScreenshotPixelDensity(flags.screenshotPixelDensity);
+  // Scaling rounds the two axes independently. Keep the original extent for projection.
+  if (flags.screenshotScale !== undefined && flags.screenshotScale !== 1) {
+    return { density, beforeResize: await readPngSize(path) };
+  }
+  return { density };
 }
 
 function screenshotProducerTenant(req: DaemonRequest, session: SessionState): string | undefined {
@@ -352,7 +365,7 @@ async function screenshotOverlayRefsField(
     cropOn: string | undefined;
     captureSnapshot: BoundScreenshotRuntime['captureSnapshot'];
     screenshotPath: string;
-    displayDensity?: number;
+    display?: OverlayDisplay;
     logPath: string;
     dispatchContext: DaemonCommandContext;
   }>,
@@ -364,7 +377,7 @@ async function screenshotOverlayRefsField(
       session,
       logPath: params.logPath,
       screenshotPath: params.screenshotPath,
-      displayDensity: params.displayDensity,
+      display: params.display,
       dispatchContext: params.dispatchContext,
       captureSnapshot,
     }),
@@ -380,7 +393,7 @@ async function annotateScreenshotWithSessionRefs(
     session: SessionState;
     logPath: string;
     screenshotPath: string;
-    displayDensity?: number;
+    display?: OverlayDisplay;
     dispatchContext: DaemonCommandContext;
     captureSnapshot: NonNullable<BoundScreenshotRuntime['captureSnapshot']>;
   }>,
@@ -407,7 +420,7 @@ async function annotateScreenshotWithSessionRefs(
   setSessionSnapshot(session, overlaySnapshot);
   return await annotateScreenshotWithRefs({
     screenshotPath: params.screenshotPath,
-    displayDensity: params.displayDensity,
+    display: params.display,
     snapshot: overlaySnapshot,
   });
 }
@@ -460,6 +473,7 @@ function createBoundScreenshotBackend(
     dispatchContext: DaemonCommandContext;
     captureScreenshot: BoundScreenshotRuntime['captureScreenshot'];
     crop?: ScreenshotCropBinding;
+    overlay?: ScreenshotOverlayRun;
   }>,
 ): AgentDeviceBackend {
   const { session, dispatchContext, captureScreenshot, crop } = params;
@@ -505,6 +519,13 @@ function createBoundScreenshotBackend(
         crop.run.warnings.push(...buildScreenshotCropWarnings(outcome));
       }
       const metadata = readScreenshotCaptureFacts(facts);
+      if (params.overlay) {
+        params.overlay.display = await simulatorOverlayDisplay(
+          metadata.simulatorCaptureSource,
+          dispatchContext,
+          outPath,
+        );
+      }
       return Object.keys(metadata).length ? metadata : undefined;
     },
   };

@@ -939,13 +939,18 @@ test('a request screen mask reaches the bound simulator capture without changing
   }
 });
 
-test.each([1, 2, 0.5])(
+test.each([
+  [1, 466, 678, 42, 525, 298, 24],
+  [2, 932, 1356, 84, 1050, 596, 48],
+  [0.5, 233, 339, 21, 263, 149, 12],
+  [0.3, 140, 203, 13, 157, 90, 7],
+])(
   'simulator overlays use the whole display at %sx for a smaller window',
-  async (density) => {
-    const rect = { x: 42, y: 160, width: 298, height: 24 };
+  async (density, imageWidth, imageHeight, x, y, width, height) => {
+    const rect = { x: 42, y: 525, width: 298, height: 24 };
     const fixture = screenshotRuntimeFixture({
       onCapture: ({ outPath }) => {
-        writeSolidPng(outPath, 466 * density, 678 * density);
+        writeSolidPng(outPath, 466 * Math.max(1, density), 678 * Math.max(1, density));
         return { simulatorCaptureSource: 'simctl' };
       },
       snapshotResult: () => ({
@@ -975,17 +980,10 @@ test.each([1, 2, 0.5])(
       inspectFacts: fixture.inspectFacts,
       bindDevice: fixture.bindDevice,
     });
-    const result = await executeResult(resolved, session, req);
+    const result = await executeResult(resolved, session, req, req.flags);
+    expect(result).toMatchObject({ width: imageWidth, height: imageHeight });
     expect(result.overlayRefs).toContainEqual(
-      expect.objectContaining({
-        rect,
-        overlayRect: {
-          x: 42 * density,
-          y: 160 * density,
-          width: 298 * density,
-          height: 24 * density,
-        },
-      }),
+      expect.objectContaining({ rect, overlayRect: { x, y, width, height } }),
     );
   },
 );
