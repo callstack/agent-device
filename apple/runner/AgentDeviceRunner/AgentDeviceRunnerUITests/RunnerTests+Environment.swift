@@ -10,10 +10,9 @@ struct RunnerLifetimeConfiguration {
     _ environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> TimeInterval {
     guard
-      let seconds = environment["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS"].flatMap({ UInt32($0) }),
-      seconds > 0
+      let seconds = environment["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS"].flatMap({ UInt32($0) })
     else { return defaultSeconds }
-    return TimeInterval(seconds)
+    return TimeInterval(seconds == 0 ? UInt32.max : seconds)
   }
 }
 

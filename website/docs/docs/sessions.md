@@ -172,9 +172,12 @@ daemon shuts down gracefully.
 CoreDevice iPhone or iPad, the runner also ends itself soon after that time when its daemon is gone or
 the device is unplugged, unless the idle stop is disabled. A new daemon stops a runner that an earlier daemon kept on the device.
 
-A local iOS XCTest runner has a 24-hour maximum lifetime from startup, separate from idle expiry.
-Set `AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS` on the daemon to a positive whole number of seconds
-for newly launched runners. An unset or invalid value preserves the 24-hour default.
+A local Apple XCTest runner has a 24-hour maximum lifetime from startup, separate from idle expiry.
+Set `AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS` on the daemon to a nonnegative whole number of seconds
+up to 4294967295 for newly launched iOS, macOS, tvOS and visionOS runners.
+Set it to `0` to disable the limit (the runner waits for UInt32.max seconds).
+An unset value uses the 24-hour default. An invalid value emits a warning and uses the default.
+A running runner keeps the lifetime set at launch, including when a new daemon adopts it.
 
 ## Wait for a slow or busy device
 

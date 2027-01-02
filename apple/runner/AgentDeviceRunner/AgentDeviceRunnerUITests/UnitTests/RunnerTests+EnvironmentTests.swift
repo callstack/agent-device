@@ -7,13 +7,20 @@ extension RunnerTests {
 
   func testRunnerLifetimeDefaultsToTwentyFourHours() {
     XCTAssertEqual(RunnerLifetimeConfiguration.fromEnvironment([:]), 86_400)
-    for invalid in ["", "0", "-1", "1.5", "NaN", "4294967296"] {
+    for invalid in ["", "30d", "-1", "1.5", "NaN", "4294967296"] {
       XCTAssertEqual(
         RunnerLifetimeConfiguration.fromEnvironment(["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS": invalid]),
         86_400,
         invalid
       )
     }
+  }
+
+  func testRunnerLifetimeZeroDisablesTheLimit() {
+    XCTAssertEqual(
+      RunnerLifetimeConfiguration.fromEnvironment(["AGENT_DEVICE_RUNNER_MAX_LIFETIME_SECONDS": "0"]),
+      TimeInterval(UInt32.max)
+    )
   }
 
   func testRunnerLifetimeAcceptsPositiveWholeSeconds() {

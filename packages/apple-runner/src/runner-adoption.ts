@@ -70,7 +70,7 @@ export function isIosRunnerDetachEnabled(env: NodeJS.ProcessEnv = hostEnvironmen
 // teardown paths no longer classify it as owned), this process gives up its sides of the runner's
 // log, and `onDetached` takes the session out of the caller's registry. Once this process exits the
 // lease is stale and the adoption path picks it up. Explicit cleanup still works: clean:daemon kills
-// by the lease's runnerPid, and the runner's XCTWaiter self-expires after 24h.
+// by the lease's runnerPid, and the runner keeps the maximum lifetime set at launch.
 //
 // Every gate that keeps a session on the kill path is named and reported, because a handoff that
 // silently declines is indistinguishable from a rebuild: the handoff lanes
