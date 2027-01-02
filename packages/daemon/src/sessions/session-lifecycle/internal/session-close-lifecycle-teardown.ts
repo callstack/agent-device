@@ -19,7 +19,8 @@ import type { OrdinaryCloseScript } from './session-close-script.ts';
 import type { SessionRef, SessionState } from '../../../core/session-state.ts';
 import { ownsBootStop, SessionStore } from '../../../core/session-store.ts';
 import { cleanupRetainedMaterializedPathsForSession } from '../../materialized-path-registry.ts';
-import { isWebSession } from '../../web-session-names.ts';
+import { decidePlatformClose, type PlatformCloseDecision } from './session-close-decision.ts';
+export { decidePlatformClose, type PlatformCloseDecision };
 import {
   reportSessionCleanupFailures,
   runIsolatedSessionCleanup,
@@ -29,35 +30,6 @@ import {
 import type { PlatformResourceCleanup } from '../../../core/platform-resource-cleanup.ts';
 import { requiresRuntimeHintsClear, runtimeHintsClearInput } from '../../session-runtime.ts';
 import type { CloseRuntime } from './session-close-runtime-admission.ts';
-
-export type PlatformCloseDecision =
-  | Readonly<{ action: 'close'; positionals: string[] }>
-  | Readonly<{ action: 'keep'; reason: 'keep-app' | 'attached' | 'parent-names-app' | 'none' }>;
-
-/**
- * The one decision for whether a close stops or keeps the app, and why. A close without an app
- * closes the session app, the way `close <app>` does (#4684). A web session always dispatches,
- * with no app. A native session that never opened an app has nothing to close.
- */
-export function decidePlatformClose(
-  req: DaemonRequest,
-  session: SessionState,
-  parentNamesSessionApp: boolean,
-): PlatformCloseDecision {
-  if (req.positionals && req.positionals.length > 0) {
-    return { action: 'close', positionals: req.positionals };
-  }
-  if (req.flags?.keepApp) return { action: 'keep', reason: 'keep-app' };
-  if (isWebSession(session)) return { action: 'close', positionals: [] };
-  // An attached app was running before the session bound it, so a bare close leaves it running.
-  if (session.appProvenance === 'attached') return { action: 'keep', reason: 'attached' };
-  // #5774: a verified live parent on this device still names this session's app, so a bare close
-  // leaves it running for the parent's record, the way an attached app stays running.
-  if (parentNamesSessionApp) return { action: 'keep', reason: 'parent-names-app' };
-  return session.appBundleId
-    ? { action: 'close', positionals: [session.appBundleId] }
-    : { action: 'keep', reason: 'none' };
-}
 
 export type PlatformCloseDispatcher = (params: {
   req: DaemonRequest;
