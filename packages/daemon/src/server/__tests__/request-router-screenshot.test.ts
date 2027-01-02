@@ -356,7 +356,7 @@ test('iOS simulator screenshot suppresses logical density metadata when --scale 
     `agent-device-ios-scale-${Date.now()}.png`,
   );
   const { handler } = screenshotRouter(makeIosSession('default'), {
-    onCapture: (input) => writeSolidPng(input.outPath, 402, 874),
+    onCapture: (input) => writeSolidPng(input.outPath, 804, 1748),
   });
 
   const response = await handler({

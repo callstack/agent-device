@@ -239,7 +239,7 @@ async function executeScreenshot(
   try {
     const overlay: ScreenshotOverlayRun = {};
     const captured = await captureScreenshotArtifact({
-      overlay,
+      overlay: flags?.overlayRefs ? overlay : undefined,
       createCommandSurface: params.createCommandSurface,
       session,
       sessionName: params.sessionName,
@@ -288,7 +288,7 @@ async function simulatorOverlayDisplay(
   flags: DaemonCommandContext,
   path: string,
 ): Promise<OverlayDisplay | undefined> {
-  if (!flags.overlayRefs || (source !== 'simctl' && source !== 'display')) return undefined;
+  if (source !== 'simctl' && source !== 'display') return undefined;
   const density = resolveScreenshotPixelDensity(flags.screenshotPixelDensity);
   // Scaling rounds the two axes independently. Keep the original extent for projection.
   if (flags.screenshotScale !== undefined && flags.screenshotScale !== 1) {
