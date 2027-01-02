@@ -119,6 +119,8 @@ Select a device:
 
 #### Run an Android app with apksim (experimental)
 
+The `apksim:<instance>` serial selects Google's simulator. For the separate [aglose/apksim](#use-agloseapksim-over-adb) project, use its ADB serial.
+
 Install Google Android CLI 1.1.17205650 or later on your PATH. Agent Device ignores the deprecated
 `android` command in the SDK `tools` directory. Agent Device sets
 `ANDROID_CLI_APKSIM=1` for the experimental simulator. Select a local instance with
@@ -218,7 +220,44 @@ Run `open <package>` to start the app again.
 After an attached app crashes, interactions fail with reason `android_apksim_control_unavailable`.
 Agent Device does not name a crash report for that app.
 
-Device claims and the daemon:
+#### Use aglose/apksim over ADB
+
+[aglose/apksim](https://github.com/aglose/apksim) runs the APK on your computer. Only run trusted APKs.
+For this local setup, install it on an Apple Silicon Mac with `brew install aglose/apksim/apksim`.
+Start it in one terminal with a fresh data slot group. Keep that process running.
+
+```bash
+apksim --headless --adb auto --data-slots demo01 ./app.apk
+```
+
+`agent-device devices` lists the instance as kind `device`, like a physical phone.
+Always pass the serial when you open the app so you select the correct worker.
+
+In another terminal, replace `localhost:62331` with the address printed by that launch and
+`com.example.myapp` with the APK's package name.
+
+```bash
+serial=localhost:62331
+adb connect "$serial"
+adb -s "$serial" get-state
+```
+
+Continue only if the command prints `device`.
+
+```bash
+agent-device open com.example.myapp --platform android --serial "$serial" --session demo01
+agent-device snapshot -i --session demo01
+agent-device screenshot demo01.png --session demo01
+```
+
+Close the session and disconnect only that serial. Stop the simulator in the first terminal with Ctrl+C.
+
+```bash
+agent-device close --session demo01
+adb disconnect "${serial:?}"
+```
+
+### Device claims and the daemon
 
 <!-- generated:command device -->
 
@@ -1135,7 +1174,7 @@ Handle system alerts:
 - On Android, an unrecognized or ambiguous button fails with `alert_button_undecided`, and nothing is pressed. Read the labels with `alert get`, then press your choice with `snapshot -i` and `press @ref`. macOS falls back to the default or cancel button, then the first or last button.
 - On Android, `accept` and `dismiss` press a button only after two reads 600 ms apart report it with the same label at the same position. A prompt that is still sliding in is not pressed where it was. If no two such reads agree within the alert window, they fail with `alert-button-moving`, and nothing is pressed.
 - With `alert`, `ALERT_UNRESOLVED` means the runner could not finish reading the prompt or found one without actionable controls. Inspect it with `screenshot` and `snapshot -i`, then `press @ref` if the visible button has a ref. On iOS, the same error can stop a coordinate press before it taps when the check for a blocking system prompt is inconclusive. Inspect the screen with `screenshot` before retrying.
-- `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
+- On the iOS runner, `ALERT_NOT_ACTIVATED` means no button was activated (`details.dispatched: no`). `alert-window-expired`, `ALERT_CONFIRMATION_UNAVAILABLE`, `ALERT_DEADLINE_EXCEEDED`, and `dispatched: unknown` mean the press may have happened. Run `alert get` before you act again.
 - An `alert get` that fails with `runner_main_thread_timeout` does not mean there is no alert. Run `alert get` again.
 - A screen with no alert answers `alert get --json` with `status`: `none`, on every platform that serves `alert`. Branch on `status`, not on the message.
 - If a sheet or permission prompt is visible but `alert` reports none, run `snapshot -i -s "<visible label>"`, then `press @ref` on the visible button.
@@ -2067,13 +2106,13 @@ agent-device push com.example.app '{"action":"com.example.app.PUSH","extras":{"t
 
 <!-- generated:command media -->
 
-Add a photo to the device gallery.
+Add a photo or video to the device gallery.
 
 ```bash
 agent-device media add <path>
 ```
 
-Supported targets: [Add a photo to the gallery](/docs/capabilities#system-and-hardware).
+Supported targets: [Add a photo or video to the gallery](/docs/capabilities#system-and-hardware).
 
 Exact behavior: `agent-device help media`.
 
@@ -2082,15 +2121,16 @@ Exact behavior: `agent-device help media`.
 ```bash
 agent-device media add ./receipt.jpg
 agent-device media add ./avatar.png --platform ios
+agent-device media add ./clip.mp4
 ```
 
-- `media add` puts one local JPEG or PNG in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
-- The content of the file decides whether it is a photo, not its name. A missing file or a file that is not a JPEG or PNG fails with `INVALID_ARGS` before anything is sent. The command does not check that the photo is complete.
-- It never replaces a photo, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
-- On Android, the command succeeds only after the gallery reports a width and a height for the photo. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable`. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does.
-- The gallery sorts the photo by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A photo sent to a remote daemon gets the date of the upload instead.
+- `media add` puts one local JPEG or PNG photo, or one MP4 or MOV video, in the gallery of an iPhone or iPad simulator, or of a phone, tablet, or emulator with Android 11 or newer. Then choose it in the photo picker of the app.
+- The first bytes of the file decide what it is, not its name. A missing file, or a file that does not start as a JPEG, PNG, MP4, or MOV, fails with `INVALID_ARGS` before anything is sent. HEIC and AVIF photos and M4V and 3GP videos are refused. The command does not check that the file is complete.
+- It never replaces a photo or video, so each run adds one more. On Android the name gets a random id, for example `receipt-3f0c5d1e-8b7a-4c2d-9e6f-1a2b3c4d5e6f.jpg`, and characters other than letters from A to Z, digits, `.`, `_`, and `-` are replaced. The extension follows the content of the file. `fileName` in the result gives the name. On a Limrun iOS simulator that name is a generated one, not the name of your file.
+- On Android, the command succeeds only after the gallery reports a width and a height for the file. When the gallery reports none, the command removes the file again and fails with `media-photo-not-readable` or `media-video-not-readable`. A video with only sound has no width and height. When it cannot remove the file, `details.leftOnDevice` gives the path. On iOS, the command succeeds when `simctl addmedia` does, also for a video with only sound.
+- The gallery sorts a photo or video by the date stored in it. Without one, it uses the date of the file, so an old file can be far down in the picker. A file sent to a remote daemon gets the date of the upload instead.
 - An `.ad` recording keeps the path as you typed it. A relative path is resolved from the directory where you run `replay`, not from the script.
-- With a remote daemon, the client uploads the photo, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
+- With a remote daemon, the client uploads the file, as `install` does with an app. A step of a remote `batch` or `replay` cannot upload, so it refuses `media`.
 - Android 10 and older fail with `media-android-version-unsupported`. When a second Android user is in the foreground, the command fails with `media-android-secondary-user`, because adb reaches only the gallery of the main user. Physical iPhones and iPads, Android TV, hosted provider devices other than Limrun, and every other platform refuse the command.
 
 ## App event triggers (app hook)
@@ -3085,6 +3125,8 @@ A connect is never resumed. If it times out, is interrupted, or the process stop
 Use `AGENT_DEVICE_CLOUD_BASE_URL` for a custom cloud session API endpoint. Cloud API URLs require HTTPS or loopback HTTP by default. If you already protect the route, set `AGENT_DEVICE_ALLOW_INSECURE_TRANSPORT=1` in the CLI process to allow plain HTTP to a non-loopback cloud API URL. Device endpoints require TLS or loopback for local testing. If you use an API key with a custom origin, set `AGENT_DEVICE_CLOUD_API_KEY_ORIGIN` to that origin for both commands. A session lookup or release that returns 404 leaves the local record in place. If the origin answers with a redirect, a web page, or a successful response that is not JSON, the command fails at once with `cloud_api_unexpected_answer`, which names the origin and HTTP status. A 5xx answer, web page or not, counts as temporary instead. Set `AGENT_DEVICE_CLOUD_BASE_URL` to the cloud API origin. Such an answer to a session start does not prove that nothing started: `connect` still looks the session up and tries to end it, and reports `cleanup: unconfirmed` until the cloud API confirms. `disconnect` records a release only from an empty 202 or 204, or a reply that shows the session ended.
 
 An installed plugin package can drive a cloud session when its provider declares hosted attachment support. `connect cloud` offers the cloud API each such package, so automatic selection never picks a session the CLI cannot drive. The session runs in its own local daemon, which loads only the package the session names and gives it only the session's scoped credential. That daemon stops about a minute after its booking ends. If the package is missing, inactive, or incompatible, `connect` fails with `cloud_plugin_required` and names the package in `error.details.package`. Install or update the package and retry. `disconnect` ends the cloud session even when the package is no longer installed.
+
+By default, the daemon ends an idle session after five minutes without commands, which also stops port forwarding and log capture. To restore them, run `open <app> --metro-port <port>`, then `logs start`. If the provider plugin declares `keepsIdleDevice`, the session stays open until its credential ends, at the latest at the booking deadline. Renewing the credential restarts the daemon, which then uses the new end.
 
 The scoped credential ends at its expiry time, or earlier if its issuer rejects it. Device commands then fail with `cloud_attachment_token_rejected`. Run the same `connect` again: it stops the session's local daemon, renews the credential for the same device, and checks the device again. It never books a second device. `connect` also renews a credential that ends within 5 minutes, before the session deadline. Device commands stay blocked from the renewal until that check passes. If the check fails or the renewal is interrupted, they stay blocked until a later `connect` completes it.
 

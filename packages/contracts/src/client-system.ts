@@ -108,7 +108,7 @@ export type ShakeCommandOptions = DeviceCommandBaseOptions;
 
 export type MediaCommandOptions = DeviceCommandBaseOptions & {
   action: 'add';
-  /** A JPEG or PNG file on this computer. */
+  /** A JPEG, PNG, MP4 or MOV file on this computer. */
   path: string;
 };
 

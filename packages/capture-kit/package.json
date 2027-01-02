@@ -123,6 +123,10 @@
       "types": "./src/ios-snapshot-engine/tree.ts",
       "default": "./src/ios-snapshot-engine/tree.ts"
     },
+    "./media-file": {
+      "types": "./src/media-file.ts",
+      "default": "./src/media-file.ts"
+    },
     "./mobile-snapshot-semantics": {
       "types": "./src/mobile-snapshot-semantics.ts",
       "default": "./src/mobile-snapshot-semantics.ts"
@@ -154,10 +158,6 @@
     "./perf-runtime-plan": {
       "types": "./src/capture-admission/perf-runtime-plan.ts",
       "default": "./src/capture-admission/perf-runtime-plan.ts"
-    },
-    "./photo-file": {
-      "types": "./src/photo-file.ts",
-      "default": "./src/photo-file.ts"
     },
     "./png": {
       "types": "./src/png.ts",

@@ -396,7 +396,7 @@ test('a media action event carries neither the path nor the file name', () => {
     { action: 'add', platform: 'ios', fileName: 'private.jpg' },
     { positionals: ['add', '/Users/me/private.jpg'] },
   );
-  assert.equal(buildActionSummary(media), 'Added a photo to the gallery');
+  assert.equal(buildActionSummary(media), 'Added a photo or video to the gallery');
   assert.deepEqual(buildActionDetails(media), {
     command: 'media',
     positionals: ['<arg>', '<arg>'],

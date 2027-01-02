@@ -189,6 +189,8 @@ test.each([
     });
     const daemon = bindHostedDaemon(host, stateDir);
     for (const name of ADC_CREDENTIAL_VARIABLES) expect(daemon.host.env).not.toHaveProperty(name);
+    // ADC keeps an idle booked device, so the lease lasts until the booking deadline.
+    expect(daemon.leaseEndsAt).toBe(Date.parse(hostedDevice.deadlineAt));
     expect(daemon.hostedAttachment).toMatchObject({
       plugin: '@agent-device/adc',
       input: {

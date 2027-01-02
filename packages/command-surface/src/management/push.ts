@@ -39,7 +39,7 @@ import { defineFieldCommandMetadata } from '../field-command-contract.ts';
  * the command map by `command-output-schemas.ts`. Non-strict like every other entry: no
  * `additionalProperties: false`, so additive response fields such as `cost` keep validating.
  * No command here carries the post-action observation trait (#1652): each fires and reports a push
- * delivery, an app event or an added photo, not an interaction, so no settle graft applies here.
+ * delivery, an app event or an added file, not an interaction, so no settle graft applies here.
  */
 export const PUSH_MANAGEMENT_COMMAND_OUTPUT_SCHEMAS = {
   // packages/contracts/src/push.ts — discriminated union on public platform.
@@ -79,7 +79,7 @@ export const PUSH_MANAGEMENT_COMMAND_OUTPUT_SCHEMAS = {
     {
       action: constSchema('add'),
       platform: enumSchema(['ios', 'android']),
-      fileName: stringSchema('The name the gallery holds the photo under.'),
+      fileName: stringSchema('The name the gallery holds the photo or video under.'),
       message: stringSchema(),
     },
     ['action', 'platform', 'fileName', 'message'],
@@ -227,17 +227,17 @@ const mediaCommandFacet = defineCommandFacet({
   name: 'media',
   effect: 'write',
   text: {
-    summary: 'Add a photo to the device gallery',
-    searchHint: 'image picture camera roll library picker',
+    summary: 'Add a photo or video to the device gallery',
+    searchHint: 'image picture movie clip camera roll library picker',
     cliDetail:
-      'iPhone and iPad simulators, and the main user of Android 11 or newer except Android TV. Adds a new photo on every run and never replaces one.',
+      'iPhone and iPad simulators, and the main user of Android 11 or newer except Android TV. Adds a new photo or video on every run and never replaces one.',
   },
   metadata: defineFieldCommandMetadata(
     'media',
-    'Add one local JPEG or PNG photo to the gallery of an iPhone or iPad simulator, or of the main user of an Android 11 or newer phone, tablet, or emulator, so the app under test can pick it. The file content decides whether it is a photo, not its name. It never replaces a photo: on Android it gets a random id in its name, and the result names the stored file. A remote daemon receives the file as an upload. Physical iPhones, TVs, Apple Watch, desktops, web targets, and hosted provider devices other than Limrun refuse this command.',
+    'Add one local JPEG or PNG photo, or one MP4 or MOV video, to the gallery of an iPhone or iPad simulator, or of the main user of an Android 11 or newer phone, tablet, or emulator, so the app under test can pick it. The file content decides what it is, not its name. It never replaces a file: on Android it gets a random id in its name, and the result names the stored file. A remote daemon receives the file as an upload. Physical iPhones, TVs, Apple Watch, desktops, web targets, and hosted provider devices other than Limrun refuse this command.',
     {
-      action: requiredField(enumField(['add'], 'add puts the photo in the gallery.')),
-      path: requiredField(stringField('Path of the JPEG or PNG file on this computer.')),
+      action: requiredField(enumField(['add'], 'add puts the file in the gallery.')),
+      path: requiredField(stringField('Path of the JPEG, PNG, MP4, or MOV file on this computer.')),
     },
   ),
   run: (client, input) => client.command.media(input),
