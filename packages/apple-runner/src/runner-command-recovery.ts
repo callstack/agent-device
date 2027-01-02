@@ -7,6 +7,7 @@ import {
   isRunnerResponseOk,
   readAlertChoiceRefusal,
   readRunnerResponseData,
+  readTextEntryMismatchActual,
   type RunnerCommand,
   type RunnerReportedErrorClass,
   type RunnerResponsePayload,
@@ -409,6 +410,8 @@ function runnerStatusFailureError(
     typeof status.lifecycleErrorHint === 'string'
       ? scrubText(status.lifecycleErrorHint)
       : undefined;
+  const errorCode =
+    typeof status.lifecycleErrorCode === 'string' ? status.lifecycleErrorCode : undefined;
   const readinessPreflight = readReadinessPreflightRecoveryDetails(transportError);
   return new AppError(
     classification.code,
@@ -419,13 +422,11 @@ function runnerStatusFailureError(
       lifecycleState: 'failed',
       recovery: 'runner_reported_failure',
       ...classification.details,
-      ...readAlertChoiceRefusal(
-        typeof status.lifecycleErrorCode === 'string' ? status.lifecycleErrorCode : undefined,
-        {
-          alertTitle: status.lifecycleErrorAlertTitle,
-          alertButtons: status.lifecycleErrorAlertButtons,
-        },
-      ),
+      ...readAlertChoiceRefusal(errorCode, {
+        alertTitle: status.lifecycleErrorAlertTitle,
+        alertButtons: status.lifecycleErrorAlertButtons,
+      }),
+      ...readTextEntryMismatchActual(errorCode, { actual: status.lifecycleErrorActual }, scrubText),
       ...readinessPreflight,
       hint: hint ?? runnerReportedFailureHint(command.command, readinessPreflight),
       logPath: options.logPath,

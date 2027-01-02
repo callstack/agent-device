@@ -3,6 +3,7 @@ import type {
   PlatformRuntimeOperations,
 } from '@agent-device/contracts/platform-runtime-operations';
 import {
+  type RuntimeOperationFact,
   unavailableFact,
   PLATFORM_RUNTIME_REASONS,
 } from '@agent-device/contracts/platform-runtime';
@@ -27,6 +28,10 @@ const pullUnavailable = unavailableFact(
   PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
   'Limrun App Group pulls require an iPhone or iPad simulator.',
 );
+const mediaUnavailable = unavailableFact(
+  PLATFORM_RUNTIME_REASONS.unsupportedProviderMode.reason,
+  'Limrun media add requires an iPhone or iPad simulator or an Android emulator.',
+);
 export type LimrunAppDeploymentRuntimeOptions = Readonly<{
   host: PlatformRuntimeHost;
   ownsDevice(device: DeviceInfo): boolean;
@@ -47,22 +52,18 @@ export function limrunAppDeploymentFacts(
     isSupportedLimrunRuntimeDevice(device) && sessionActive && options.bindDeployment
       ? available
       : deploymentUnavailable;
+  const isHandheldSimulator = isHandheldAppleSimulator(device);
+  const isMobile = isHandheldSimulator || device.platform === 'android';
+  const deploymentOr = (supported: boolean, refusal: RuntimeOperationFact) =>
+    supported || !sessionActive ? deployment : refusal;
   return Object.freeze({
     deployApp: deployment,
     materializeAppSource: deployment,
     deployMaterializedApp: deployment,
     uninstallApp: deployment,
-    sendPushNotification:
-      isHandheldAppleSimulator(device) || device.platform === 'android'
-        ? deployment
-        : sessionActive
-          ? pushUnavailable
-          : deploymentUnavailable,
-    pullAppGroupFile: isHandheldAppleSimulator(device)
-      ? deployment
-      : sessionActive
-        ? pullUnavailable
-        : deploymentUnavailable,
+    sendPushNotification: deploymentOr(isMobile, pushUnavailable),
+    pullAppGroupFile: deploymentOr(isHandheldSimulator, pullUnavailable),
+    addMedia: deploymentOr(isMobile, mediaUnavailable),
   });
 }
 
@@ -73,18 +74,12 @@ export function createLimrunAppDeploymentOperations(
   operationDrain?: LimrunRequestOperationDrain,
 ): Partial<PlatformRuntimeOperations> {
   const facts = limrunAppDeploymentFacts(options, device);
-  if (!facts.deployApp.available) return {};
-  const bind = options.bindDeployment!;
+  const bind = options.bindDeployment;
+  if (!bind || !facts.deployApp.available) return {};
   const load = async () => {
     signal.throwIfAborted();
-    const {
-      deployApp,
-      materializeAppSource,
-      deployMaterializedApp,
-      uninstallApp,
-      sendPushNotification,
-      pullAppGroupFile,
-    } = await bind(device, signal, operationDrain);
+    const operations = await bind(device, signal, operationDrain);
+    const { deployApp, materializeAppSource, deployMaterializedApp, uninstallApp } = operations;
     if (!deployApp || !materializeAppSource || !deployMaterializedApp || !uninstallApp) {
       throw new AppError(
         'UNSUPPORTED_OPERATION',
@@ -92,37 +87,35 @@ export function createLimrunAppDeploymentOperations(
       );
     }
     return {
+      ...operations,
       deployApp,
       materializeAppSource,
       deployMaterializedApp,
       uninstallApp,
-      sendPushNotification,
-      pullAppGroupFile,
     };
   };
+  const forward =
+    <Input, Result>(
+      command: string,
+      select: (
+        operations: Partial<PlatformRuntimeOperations>,
+      ) => ((input: Input) => Promise<Result>) | undefined,
+    ) =>
+    async (input: Input): Promise<Result> => {
+      const operation = select(await load());
+      if (!operation)
+        throw new AppError('UNSUPPORTED_OPERATION', `Limrun ${command} operation is unavailable`);
+      return await operation(input);
+    };
   return {
     ...(facts.sendPushNotification.available
-      ? {
-          sendPushNotification: async (
-            input: import('@agent-device/contracts/app-deployment-runtime').PushNotificationInput,
-          ) => {
-            const operation = (await load()).sendPushNotification;
-            if (!operation)
-              throw new AppError('UNSUPPORTED_OPERATION', 'Limrun push operation is unavailable');
-            return await operation(input);
-          },
-        }
+      ? { sendPushNotification: forward('push', (bound) => bound.sendPushNotification) }
       : {}),
     ...(facts.pullAppGroupFile.available
-      ? {
-          pullAppGroupFile: async (
-            input: import('@agent-device/contracts/app-deployment-runtime').PullAppGroupFileInput,
-          ) => {
-            const operation = (await load()).pullAppGroupFile;
-            if (!operation) throw new AppError('UNSUPPORTED_OPERATION', 'Limrun pull unavailable');
-            await operation(input);
-          },
-        }
+      ? { pullAppGroupFile: forward('pull', (bound) => bound.pullAppGroupFile) }
+      : {}),
+    ...(facts.addMedia.available
+      ? { addMedia: forward('media add', (bound) => bound.addMedia) }
       : {}),
     deployApp: async (input) =>
       awaitLimrunDeploymentOperation(operationDrain, (await load()).deployApp(input), signal),

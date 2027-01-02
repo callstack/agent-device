@@ -71,6 +71,7 @@ const STRUCTURAL_KEYS_BY_PATH = new Map<string, ReadonlySet<string>>([
     'settle',
     new Set([
       'captures',
+      'changingNodes',
       'diff',
       'hint',
       'quietMs',
@@ -83,6 +84,7 @@ const STRUCTURAL_KEYS_BY_PATH = new Map<string, ReadonlySet<string>>([
       'waitedMs',
     ]),
   ],
+  ['settle.changingNodes', new Set(['label'])],
   ['settle.diff', new Set(['lines', 'summary', 'truncated'])],
   ['settle.diff.lines', new Set(['kind', 'ref', 'text'])],
   ['settle.diff.summary', new Set(['additions', 'removals', 'unchanged'])],
@@ -556,9 +558,9 @@ const FAILURE_INPUT_NODE_FIELDS = ['targetInput', 'actualInput'] as const;
 
 /**
  * Replaces the text a sensitive fill's response read back from the field: the unconfirmed
- * evidence, and the diff lines and tail labels of a `--settle` observation. Refs, counts and
- * summaries stay. This runs before literal parameterization, so a short literal cannot rewrite
- * the `verification` discriminator this checks.
+ * evidence, and the diff lines, tail labels, and changingNodes labels of a `--settle` observation.
+ * Refs, counts and summaries stay. This runs before literal parameterization, so a short literal
+ * cannot rewrite the `verification` discriminator this checks.
  */
 export function redactFillReadBack<TPayload extends ReadBackRecord | undefined>(
   payload: TPayload,
@@ -579,7 +581,7 @@ export function redactFillReadBack<TPayload extends ReadBackRecord | undefined>(
 }
 
 function redactSettleReadBack(settle: ReadBackRecord, placeholder: string): ReadBackRecord {
-  const { diff, tail } = settle;
+  const { diff, tail, changingNodes } = settle;
   return {
     ...settle,
     ...(isRecord(diff) && Array.isArray(diff.lines)
@@ -593,6 +595,11 @@ function redactSettleReadBack(settle: ReadBackRecord, placeholder: string): Read
     ...(Array.isArray(tail)
       ? { tail: tail.map((entry) => redactTextField(entry, 'label', placeholder)) }
       : {}),
+    ...(Array.isArray(changingNodes)
+      ? {
+          changingNodes: changingNodes.map((entry) => redactTextField(entry, 'label', placeholder)),
+        }
+      : {}),
   };
 }
 
@@ -600,9 +607,14 @@ function redactTextField(entry: unknown, field: string, placeholder: string): un
   return isRecord(entry) ? { ...entry, ...placeholderFields(entry, [field], placeholder) } : entry;
 }
 
-/** A backend fill failure is typed by `failureReason`; only that shape carries read-back text. */
+/** A backend fill failure carries read-back text under `failureReason` or `TEXT_ENTRY_MISMATCH`. */
 export function redactFillFailureReadBack(details: unknown, placeholder: string): unknown {
-  if (!isRecord(details) || typeof details.failureReason !== 'string') return details;
+  if (
+    !isRecord(details) ||
+    (typeof details.failureReason !== 'string' && details.runnerErrorCode !== 'TEXT_ENTRY_MISMATCH')
+  ) {
+    return details;
+  }
   const nodes = Object.fromEntries(
     FAILURE_INPUT_NODE_FIELDS.flatMap((field) => {
       const node = details[field];
@@ -611,10 +623,23 @@ export function redactFillFailureReadBack(details: unknown, placeholder: string)
         : [];
     }),
   );
+  const runner =
+    isRecord(details.runner) && isRecord(details.runner.error)
+      ? {
+          runner: {
+            ...details.runner,
+            error: {
+              ...details.runner.error,
+              ...placeholderFields(details.runner.error, FAILURE_READ_BACK_FIELDS, placeholder),
+            },
+          },
+        }
+      : {};
   return {
     ...details,
     ...placeholderFields(details, FAILURE_READ_BACK_FIELDS, placeholder),
     ...nodes,
+    ...runner,
   };
 }
 

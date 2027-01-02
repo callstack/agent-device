@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from '../compatibility-policy.ts';
-import { resolveNumeric } from '../engine-flow.ts';
+import { createMaestroExecutionContext } from '../engine-context.ts';
+import { conditionTruthMatches, resolveNumeric } from '../engine-flow.ts';
 
 test('uses the Maestro-compatible extended wait default', () => {
   expect(DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY.extendedWaitUntilTimeoutMs).toBe(17_000);
@@ -59,4 +60,12 @@ test('resolveNumeric resolves constraints from the shared field map when omitted
   );
   expect(resolveNumeric('5', 'tapOn.repeat')).toBe(5);
   expect(() => resolveNumeric('0', 'tapOn.repeat')).toThrow(/must be a positive integer/);
+});
+
+test('conditionTruthMatches reads escaped interpolation as text without JavaScript', async () => {
+  const context = createMaestroExecutionContext();
+
+  await expect(
+    conditionTruthMatches('\\${USER}', 'when.true', context, { trustedScripts: false }),
+  ).resolves.toBe(true);
 });

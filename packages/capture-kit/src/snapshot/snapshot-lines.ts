@@ -3,6 +3,7 @@ import { isScrollIndicatorNode, trimText } from '@agent-device/contracts/snapsho
 import { snapshotNodeKind, type SnapshotNode } from '@agent-device/kernel/snapshot';
 import type { ElementMatchCandidateDetails } from '@agent-device/kernel/errors';
 import { buildTextPreview, describeTextSurface } from './snapshot-presentation/text-surface.ts';
+export { buildTextPreview };
 
 type SnapshotDisplayLine = {
   node: SnapshotNode;

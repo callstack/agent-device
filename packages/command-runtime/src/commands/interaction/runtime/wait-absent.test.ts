@@ -96,6 +96,44 @@ test('wait absent succeeds immediately when the selector has zero matches', asyn
   assert.deepEqual(result, { kind: 'absent', waitedMs: 0 });
 });
 
+test('web ID-only waits read the page on each poll without capturing a tree', async () => {
+  const device = absentDevice([snapshot()], 'web');
+  let reads = 0;
+  device.backend.readTestIds = async () => (++reads === 1 ? ['loading-spinner'] : []);
+  device.backend.captureSnapshot = async () => assert.fail('ID-only checks need no tree');
+  const result = await device.selectors.wait({
+    target: { kind: 'absent', selector: 'id=loading-spinner', timeoutMs: 1000 },
+  });
+  assert.equal(result.kind, 'absent');
+  assert.equal(reads, 2);
+});
+
+test('web wait absent propagates a browser tool failure on the first read', async () => {
+  const device = absentDevice([snapshot()], 'web');
+  const failure = new AppError('COMMAND_FAILED', 'browser unavailable');
+  const read = vi.fn(async () => {
+    throw failure;
+  });
+  device.backend.readTestIds = read;
+  await assert.rejects(
+    device.selectors.wait({ target: { kind: 'absent', selector: 'id=toast', timeoutMs: 300 } }),
+    (error: unknown) => error === failure,
+  );
+  assert.equal(read.mock.calls.length, 1);
+});
+
+test('web compound waits preserve snapshot failures after a successful DOM read', async () => {
+  const failure = new AppError('COMMAND_FAILED', 'invalid snapshot');
+  const device = absentDevice([failure], 'web');
+  device.backend.readTestIds = async () => ['toast'];
+  await assert.rejects(
+    device.selectors.wait({
+      target: { kind: 'absent', selector: 'id=toast label=Saved', timeoutMs: 300 },
+    }),
+    (error: unknown) => error === failure,
+  );
+});
+
 test('wait absent polls until a present selector disappears', async () => {
   let captures = 0;
   const device = absentDevice([snapshot('Removed'), snapshot()]);

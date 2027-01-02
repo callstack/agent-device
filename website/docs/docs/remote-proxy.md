@@ -176,8 +176,8 @@ derive delivery from step results.
 
 Remote requests ignore `meta.cwd`. They refuse host tooling paths and `--launch-console`
 with reason `REMOTE_HOST_INPUT_DENIED`. They also refuse daemon host paths as `install`
-and `reinstall` binaries, `push` payload files, and xctrace template files. `open` targets and launch
-URLs cannot use the `file:` scheme. Remote web browser use is refused, so run web sessions locally. Upload binaries with the
+and `reinstall` binaries, `media` files, `push` payload files, and xctrace template files. `open` targets and launch
+URLs cannot use the `file:` scheme. Remote web browser use is refused, so run web sessions locally. Upload binaries, photos and videos with the
 client, send `push` payloads as inline JSON, and name xctrace templates. Omit these inputs, or use a local daemon for
 host tooling. Test suite artifacts also use a daemon-chosen output root.
 

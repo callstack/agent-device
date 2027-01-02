@@ -256,7 +256,11 @@ export type LaunchConfirmationUnansweredReason = 'alert-unrecognized' | 'url-own
  * confirmation for it and carries this step on the response beside a warning, keeping probe
  * failure separate from what a completed probe saw.
  */
-export type LaunchConfirmationProbeFailure = 'alert-read' | 'alert-accept' | 'runner';
+export type LaunchConfirmationProbeFailure =
+  | 'alert-read'
+  | 'alert-accept'
+  | 'runner'
+  | 'unsupported';
 
 /** What the open reports about a launch confirmation it saw, with its typed outcome paired. */
 export type LaunchConfirmationOutcome =
@@ -320,6 +324,8 @@ export type OpenApplicationOutcome = OpenApplicationOutcomeBase &
 export type RuntimeHintsApplicationInput = Readonly<{
   appId?: string;
   values: RuntimeHintValues;
+  /** Only session teardown may skip a clear while a provider has no device connection. */
+  endingSession?: true;
 }>;
 
 /** Native close dispatch; target omission means the platform's session-level close semantics. */

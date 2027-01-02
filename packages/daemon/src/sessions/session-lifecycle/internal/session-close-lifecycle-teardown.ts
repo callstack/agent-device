@@ -271,7 +271,9 @@ export async function runSessionCloseTeardown(params: {
   const runtimeHintsClear = runtimeHintsClearInput(configuredRuntimeHints, session.appBundleId);
   if ('clearRuntimeHints' in lifecycle.operations && requiresRuntimeHintsClear(runtimeHintsClear)) {
     const { clearRuntimeHints } = lifecycle.operations;
-    await attemptCleanup('runtime_hints', () => clearRuntimeHints(runtimeHintsClear));
+    await attemptCleanup('runtime_hints', () =>
+      clearRuntimeHints({ ...runtimeHintsClear, endingSession: true }),
+    );
   }
   // #4585: the one ownership read, after every other close step and right before the stop is asked
   // for. A replacement that took the serial during platform close or hint cleanup is seen here.

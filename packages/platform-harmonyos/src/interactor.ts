@@ -25,7 +25,7 @@ import { readHarmonyGestureViewport, snapshotHarmony } from './snapshot.ts';
 export function createHarmonyInteractor(
   toolbox: HarmonyToolbox,
   device: DeviceInfo,
-  _runner?: RunnerContext,
+  runner?: RunnerContext,
 ): Interactor {
   const { hdc } = toolbox;
   const unsupported = (name: string) => async (): Promise<never> => {
@@ -43,8 +43,8 @@ export function createHarmonyInteractor(
     doubleTap: (x, y) => doubleClickHarmony(hdc, device, x, y),
     longPress: (x, y, durationMs) => longPressHarmony(hdc, device, x, y, durationMs),
     focus: (x, y) => pressHarmony(hdc, device, x, y),
-    type: (text, delayMs) => typeHarmony(hdc, device, text, delayMs),
-    fill: (x, y, text, delayMs) => fillHarmony(hdc, device, x, y, text, delayMs),
+    type: (text, delayMs) => typeHarmony(hdc, device, text, delayMs, runner?.signal),
+    fill: (x, y, text, delayMs) => fillHarmony(hdc, device, x, y, text, delayMs, runner?.signal),
     scroll: (direction, options) => scrollHarmony(hdc, device, direction, options),
     performGesture: (plan) => performHarmonyGesture(hdc, device, plan),
     gestureViewport: () => readHarmonyGestureViewport(hdc, device),

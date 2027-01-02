@@ -6,6 +6,7 @@ import { formatMaestroPoint } from './export-points.ts';
 import { DEFAULT_MAESTRO_COMPATIBILITY_TIMING_POLICY } from './compatibility-policy.ts';
 import type { ConvertedAction, MaestroExportCommand, MaestroExportConfig } from './export-types.ts';
 import { NAVIGATION_ACTION_CONVERTERS } from './export-navigation.ts';
+import { maestroPatternForLiteralId } from './selector-regex.ts';
 import { stringifyMaestroYamlDocuments } from './export-yaml.ts';
 
 export type MaestroExportWarning = {
@@ -59,9 +60,17 @@ export function exportReplayActionsToMaestro(
   };
   const commands: MaestroExportCommand[] = [];
 
+  const resolveSelector = (expression: string) => {
+    const selector = options.resolveSelector(expression);
+    if (!selector || typeof selector === 'string' || typeof selector.id !== 'string')
+      return selector;
+    const id = maestroPatternForLiteralId(selector.id);
+    return id === null ? null : { ...selector, id };
+  };
+
   for (const [index, action] of actions.entries()) {
     const line = options.actionLines?.[index] ?? index + 1;
-    const converted = convertAction(action, options.resolveSelector);
+    const converted = convertAction(action, resolveSelector);
     switch (converted.kind) {
       case 'commands':
         commands.push(...converted.commands);
@@ -230,11 +239,13 @@ function convertFillAction(
   action: SessionAction,
   resolveSelector: MaestroExportOptions['resolveSelector'],
 ): ConvertedAction {
-  const [target, text] = action.positionals;
+  const [target, second] = action.positionals;
+  const isPoint = [target, second].every((value) => isNumber(value) && value.trim() !== '');
+  const text = isPoint ? action.positionals[2] : second;
   if (!target || text === undefined) {
     return { kind: 'unsupported', message: 'fill requires a target and text' };
   }
-  const tapTarget = readTapTarget(target, undefined, resolveSelector);
+  const tapTarget = readTapTarget(target, isPoint ? second : undefined, resolveSelector);
   if (!tapTarget) return { kind: 'unsupported', message: 'fill target is not Maestro-compatible' };
   if (text.length === 0) {
     // The clear request (#2063): `inputText: ""` types nothing in Maestro, so the recorded
@@ -377,10 +388,26 @@ function convertFindAction(action: SessionAction): ConvertedAction {
   return { kind: 'unsupported', message: `find text assertion "${assertion}" is unsupported` };
 }
 
-function convertScreenshotAction(action: SessionAction): ConvertedAction {
+function convertScreenshotAction(
+  action: SessionAction,
+  resolveSelector: MaestroExportOptions['resolveSelector'],
+): ConvertedAction {
   const [name] = action.positionals;
   if (!name) return { kind: 'unsupported', message: 'screenshot requires an output path' };
-  return { kind: 'commands', commands: [{ takeScreenshot: name }] };
+  const cropOn = action.flags.screenshotCropOn;
+  if (cropOn === undefined) return { kind: 'commands', commands: [{ takeScreenshot: name }] };
+  const target = readTapTarget(cropOn, undefined, resolveSelector);
+  if (!target) {
+    return {
+      kind: 'unsupported',
+      message: 'screenshot --crop-on target is not Maestro-compatible',
+    };
+  }
+  return {
+    kind: 'commands',
+    commands: [{ takeScreenshot: { path: name, cropOn: target } }],
+    warnings: readLabelSelectorWarnings(cropOn),
+  };
 }
 
 function convertScrollAction(action: SessionAction): ConvertedAction {

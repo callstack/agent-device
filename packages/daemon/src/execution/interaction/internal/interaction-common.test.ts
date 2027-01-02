@@ -147,6 +147,7 @@ test('a sensitive fill replaces the text its --settle observation read back and 
         ],
       },
       tail: [{ ref: 'e5', role: 'button', label: 'Code 00 062 91 77' }],
+      changingNodes: [{ label: 'Code 00 062 91 77' }],
     },
   };
 
@@ -176,6 +177,7 @@ test('a sensitive fill replaces the text its --settle observation read back and 
         ],
       },
       tail: [{ ref: 'e5', role: 'button', label: '${CODE}' }],
+      changingNodes: [{ label: '${CODE}' }],
     },
   };
   expect(response.data).toMatchObject(settled);

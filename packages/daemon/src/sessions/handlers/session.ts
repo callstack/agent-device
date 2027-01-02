@@ -7,6 +7,7 @@ import {
   handleAppEventCommand,
 } from '../../execution/handlers/session-selector-dispatch.ts';
 import { handleSessionAppDeploymentCommand } from './session-app-deployment-route.ts';
+import { handleMediaCommand } from './session-media.ts';
 import { runBatchCommands } from './session-batch.ts';
 import { handleSessionCloseCommands } from '../session-lifecycle/internal/session-close.ts';
 import { handleSessionInventoryCommands } from '../session-lifecycle/internal/inventory.ts';
@@ -218,6 +219,7 @@ const SESSION_COMMAND_HANDLER_IMPLS = {
     await handleReleaseMaterializedPathsCommand({ req }),
   push: handleSessionAppDeploymentCommand,
   pull: handleSessionAppDeploymentCommand,
+  media: handleMediaCommand,
   'trigger-app-event': handleAppEventCommand,
   open: handleSessionOpenCommandGroup,
   replay: handleReplayCommand,

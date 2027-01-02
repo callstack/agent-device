@@ -34,7 +34,37 @@ test.each([
   expect(facts.sendPushNotification).toMatchObject({ reason: 'owner-capability-missing' });
 });
 
-test('refuses push on a Limrun watchOS simulator while deployment stays available', () => {
+test.each([
+  ['iOS simulator', limrunIosDevice],
+  ['Android emulator', androidDevice],
+] as const)('forwards media to the deployment of an active Limrun %s', async (_name, device) => {
+  const addMedia = vi.fn(async () => ({ fileName: 'photo.jpg' }));
+  const unused = async (): Promise<never> => {
+    throw new Error('media add must not deploy an app');
+  };
+  const options = {
+    host: unusedLimrunRuntimeHost(),
+    ownsDevice: () => true,
+    bindDeployment: async () => ({
+      deployApp: unused,
+      materializeAppSource: unused,
+      deployMaterializedApp: unused,
+      uninstallApp: unused,
+      addMedia,
+    }),
+  };
+  expect(limrunAppDeploymentFacts(options, device).addMedia).toEqual({ available: true });
+  const operations = createLimrunAppDeploymentOperations(
+    options,
+    device,
+    new AbortController().signal,
+  );
+  const photo = { path: '/tmp/photo.jpg', name: 'photo', kind: 'photo', extension: 'jpg' } as const;
+  await expect(operations.addMedia!(photo)).resolves.toEqual({ fileName: 'photo.jpg' });
+  expect(addMedia).toHaveBeenCalledExactlyOnceWith(photo);
+});
+
+test('refuses push and media on a Limrun watchOS simulator while deployment stays available', () => {
   const watch = { ...limrunIosDevice, appleOs: 'watchos' as const };
   const facts = limrunAppDeploymentFacts(
     {
@@ -45,10 +75,9 @@ test('refuses push on a Limrun watchOS simulator while deployment stays availabl
     watch,
   );
   expect(facts.deployApp).toEqual({ available: true });
-  expect(facts.sendPushNotification).toMatchObject({
-    available: false,
-    reason: 'unsupported-provider-mode',
-  });
+  for (const operation of [facts.sendPushNotification, facts.addMedia]) {
+    expect(operation).toMatchObject({ available: false, reason: 'unsupported-provider-mode' });
+  }
 });
 
 test.each([

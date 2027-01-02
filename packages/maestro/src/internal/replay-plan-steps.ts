@@ -1,4 +1,8 @@
-import { createMaestroExecutionContext, type MaestroExecutionContext } from './engine-context.ts';
+import {
+  createMaestroExecutionContext,
+  hasLiveInterpolation,
+  type MaestroExecutionContext,
+} from './engine-context.ts';
 import { stripUndefined } from './shared.ts';
 import {
   assertIncludePathAvailable,
@@ -7,7 +11,10 @@ import {
   registerIncludedProgramPaths,
   sourcePathKey,
 } from './engine-flow.ts';
-import { tryEvaluateMaestroBooleanExpression } from './engine-expression.ts';
+import {
+  tryEvaluateMaestroBooleanExpression,
+  unwrapMaestroExpression,
+} from './engine-expression.ts';
 import type { MaestroRuntimeCommand } from './engine-types.ts';
 import type {
   MaestroCommand,
@@ -230,7 +237,7 @@ function staticBooleanConditionDecision(
   if (condition === false) return 'omit';
   if (typeof condition !== 'string') return undefined;
   const resolved = context.resolveDeferred(condition);
-  if (hasUnresolvedVariable(resolved)) return 'opaque';
+  if (hasLiveInterpolation(unwrapMaestroExpression(resolved))) return 'opaque';
   const decision = tryEvaluateMaestroBooleanExpression(resolved, platform);
   if (decision === undefined) return 'opaque';
   return decision ? undefined : 'omit';
@@ -253,10 +260,6 @@ function resolveRunFlowInclude(
     ...command,
     include: { ...command.include, path: context.resolve(command.include.path) },
   };
-}
-
-function hasUnresolvedVariable(value: string): boolean {
-  return /\$\{[A-Za-z_][A-Za-z0-9_.]*\}/.test(value);
 }
 
 function commandStep(

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
+import { AppError } from '@agent-device/kernel/errors';
 import type { DeviceInfo } from '@agent-device/kernel/device';
 import type { DeviceBindingRequest } from '@agent-device/contracts/platform-runtime';
 import type { DeviceLease } from '@agent-device/contracts/device';
@@ -113,6 +114,7 @@ async function leaseRpc(
   runtime: Awaited<ReturnType<typeof startProviderDaemon>>['runtime'],
   method: 'allocate' | 'heartbeat' | 'release' | 'close',
   params: Record<string, unknown> = {},
+  positionals: string[] = [],
 ): Promise<RpcBody> {
   const scope = { ...providerLease, backend: providerLease.leaseBackend, ...params };
   const response = await fetch(`http://127.0.0.1:${runtime.httpPort}/rpc`, {
@@ -128,7 +130,7 @@ async function leaseRpc(
       method: method === 'close' ? 'agent_device.command' : `agent_device.lease.${method}`,
       params:
         method === 'close'
-          ? { session: 'leased', command: 'close', positionals: [], meta: scope }
+          ? { session: 'leased', command: 'close', positionals, meta: scope }
           : { session: 'leased', ...scope },
     }),
   });
@@ -216,6 +218,7 @@ test('expiry clears the hints for the app they were set for once across cleanup 
     expect(clearRuntimeHints).toHaveBeenCalledExactlyOnceWith({
       appId: 'com.example.bound',
       values: { metroHost: 'scoped.example', metroPort: '8082' },
+      endingSession: true,
     });
   } finally {
     await closeProviderDaemon(runtime);
@@ -295,6 +298,84 @@ test('close retires a disconnected ADC lease through release-only facts without 
     );
     expect(localBind).not.toHaveBeenCalled();
     expect(bind).toHaveBeenCalled();
+  } finally {
+    await closeProviderDaemon(runtime);
+  }
+});
+
+test('a close of a named app that the provider refuses for now keeps the session and its lease', async () => {
+  const owner = providerRuntimeOwner('adc', 'fixture');
+  const device: DeviceInfo = {
+    id: 'adc-fixture',
+    name: 'ADC fixture',
+    platform: 'android',
+    kind: 'device',
+    target: 'mobile',
+  };
+  const available = { available: true } as const;
+  const unavailable = unavailableFact(PLATFORM_RUNTIME_REASONS.providerSessionUnavailable.reason);
+  const base = createUnavailableRuntimeFactsForTest(device, owner, unavailable);
+  const facts = {
+    ...base,
+    operations: {
+      ...base.operations,
+      closeApplication: available,
+      finalizeApplicationClose: available,
+      ensureReady: available,
+    },
+  };
+  const release = vi.fn(async (_lease: DeviceLease) => ({ release: 'confirmed' as const }));
+  const closeApplication = vi.fn(async () => {});
+  const finalizeApplicationClose = vi.fn(async () => {});
+  const ensureReady = vi
+    .fn(async () => device)
+    .mockRejectedValueOnce(
+      new AppError('COMMAND_FAILED', 'The connection dropped.', {
+        reason: 'adc-tunnel-reconnecting',
+      }),
+    );
+  const { runtime, registry, store } = await startProviderDaemon({
+    providerRuntimeIds: ['adc'],
+    deviceRuntimeGateway: {
+      applicationLifecycle: applicationLifecycleResourceFixture(),
+      inspectFacts: async () => facts,
+      bind: async () => ({
+        owner,
+        device,
+        facts,
+        operations: { closeApplication, finalizeApplicationClose, ensureReady },
+        [Symbol.asyncDispose]: async () => {},
+      }),
+      shutdown: async () => {},
+    },
+    leaseLifecycleProvider: { release },
+  });
+  const adcScope = {
+    ...providerLease,
+    leaseProvider: 'adc',
+    leaseBackend: 'android-instance',
+    deviceKey: 'android:mobile:adc-fixture',
+  } as const;
+  const lease = registry.allocateLease(adcScope);
+  const session = makeAndroidSession('leased', { device, appBundleId: 'com.example.app', lease });
+  store.publish('leased', session);
+  const close = async () =>
+    await leaseRpc(
+      runtime,
+      'close',
+      { ...adcScope, backend: adcScope.leaseBackend, leaseId: lease.leaseId },
+      ['com.android.settings'],
+    );
+  try {
+    const refused = await close();
+    expect(JSON.stringify(refused)).toContain('adc-tunnel-reconnecting');
+    expect(store.get('leased')).toMatchObject({ appBundleId: 'com.example.app' });
+    expect(closeApplication).not.toHaveBeenCalled();
+    expect(finalizeApplicationClose).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    const closed = await close();
+    expect(closed.result?.ok, JSON.stringify(closed)).toBe(true);
+    expect(release).toHaveBeenCalledOnce();
   } finally {
     await closeProviderDaemon(runtime);
   }

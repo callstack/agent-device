@@ -32,6 +32,7 @@ test('worker inherits the run-owned temp directory', () => {
   expect(path.basename(tmpdir)).toMatch(new RegExp(${JSON.stringify(
     `^${TEST_RUN_TMP_PREFIX}\\d+-`,
   )}));
+  expect(process.env.npm_config_registry).toBe('http://127.0.0.1:1');
   const unshared = process.env.AGENT_DEVICE_TEST_UNSHARED_DIR!;
   expect(fs.statSync(unshared).isDirectory()).toBe(true);
   fs.writeFileSync(process.env.AGENT_DEVICE_TEST_TMPDIR_EVIDENCE_PATH!, JSON.stringify({ tmpdir, unshared }));

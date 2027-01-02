@@ -1,5 +1,7 @@
+import { AppError } from '@agent-device/kernel/errors';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import type { StartMetroForward } from '@agent-device/contracts/application-lifecycle-runtime';
+import type { Interactor } from '@agent-device/contracts/interactor-types';
 import type { PlatformRuntimeHost } from '@agent-device/contracts/platform-runtime-operations';
 import * as adbModule from './adb.ts';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
@@ -75,9 +77,17 @@ it('attaches an Android TV and closes only its local tunnel', async () => {
 
 it('forwards Metro through the attached ADC lease and returns its cleanup', async () => {
   const closed = new AbortController();
+  const requireOnline = vi.fn();
+  const reverses = new Map([['tcp:9000', ['reverse', 'tcp:9000', 'tcp:9000']]]);
   const serial = 'localfilesystem:/metro-device';
   vi.mocked(prepareAdb).mockReturnValueOnce(
-    fakeTunnel({ serial, socketSpec: 'localfilesystem:/metro-server', closed: closed.signal }),
+    fakeTunnel({
+      serial,
+      socketSpec: 'localfilesystem:/metro-server',
+      closed: closed.signal,
+      requireOnline,
+      reverses,
+    }),
   );
   const config = credentials({
     ADC_LEASE_TOKEN: 'lease',
@@ -93,7 +103,13 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
   };
   const open = vi.fn();
   const android = fakeAndroidHost({
-    createLeaseInteractor: vi.fn().mockReturnValue({ open }),
+    createLeaseInteractor: vi.fn((_device, adb) => {
+      const interactor: Partial<Interactor> = {
+        open,
+        close: async () => void (await adb.exec(['shell', 'am', 'force-stop', 'app'])),
+      };
+      return interactor as Interactor;
+    }),
     bindRuntimeHints: vi.fn().mockReturnValue(hints),
   });
   const { runtime, platformModule } = createRegistration(config, {}, android);
@@ -163,8 +179,39 @@ it('forwards Metro through the attached ADC lease and returns its cleanup', asyn
     const inspect = async () => {
       await adb.exec(['reverse', '--list']);
     };
-    hints.forward.mockResolvedValueOnce(inspect);
+    const borrowed = await prepared.startMetroForward(9000);
+    await borrowed();
+    expect(reverses.has('tcp:9000')).toBe(true);
+    hints.forward.mockImplementationOnce(async () => {
+      reverses.set('tcp:8081', ['reverse', 'tcp:8081', 'tcp:8081']);
+      return inspect;
+    });
     const cleanupAfterLoss = await prepared.startMetroForward(8081);
+    expect(reverses.has('tcp:8081')).toBe(true);
+    // A close during a reconnect must not wait for the device or keep the session.
+    const reconnecting = new AppError('COMMAND_FAILED', 'The connection dropped.', {
+      reason: 'adc-tunnel-reconnecting',
+    });
+    requireOnline.mockImplementation(() => {
+      throw reconnecting;
+    });
+    await expect(inspect()).rejects.toBe(reconnecting);
+    await expect(cleanupAfterLoss()).resolves.toBeUndefined();
+    expect([...reverses.keys()]).toEqual(['tcp:9000']);
+    hints.clearRuntimeHints.mockImplementation(inspect);
+    const close = { positionals: [app], appBundleId: app, surface: 'app', execution: {} } as const;
+    const ending = { ...close, endingSession: true } as const;
+    await operations.closeApplication!(ending);
+    await operations.clearRuntimeHints!({ appId: app, values, endingSession: true });
+    for (const kept of [
+      operations.ensureReady!({}),
+      operations.closeApplication!(close),
+      operations.closeApplication!({ ...ending, mode: 'kill' }),
+      operations.closeApplication!({ ...ending, positionals: ['com.example.other'] }),
+      operations.clearRuntimeHints!({ appId: app, values }),
+    ])
+      await expect(kept).rejects.toBe(reconnecting);
+    // The lease can also end while the reconnect is still running.
     closed.abort();
     await vi.waitFor(() => expect(android.closeAdbRoute).toHaveBeenCalledOnce());
     await expect(inspect()).rejects.toMatchObject({
@@ -227,6 +274,11 @@ it.each([
         const facts = await owner.inspectFacts(device, ['appState']);
         expect(facts.operations.appState.available).toBe(true);
         expect(facts.operations.readClipboard.available).toBe(false);
+        expect(facts.operations.addMedia).toMatchObject({
+          available: false,
+          reason: 'unsupported-provider-mode',
+          hint: expect.stringContaining('ADC'),
+        });
         const binding = await owner.bind({ device, intent: { kind: 'ordinary' }, scope });
         return await binding.operations.appState?.();
       };

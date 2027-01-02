@@ -9,7 +9,9 @@ import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { loadModel, scriptUnits, unitCovers } from './model.ts';
+import fs from 'node:fs';
+import { getCheckSpec } from '../check-affected/checks.ts';
+import { createCoverage, loadModel, scriptUnits, unitCovers } from './model.ts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
 const tracked = execFileSync('git', ['ls-files'], {
@@ -105,5 +107,34 @@ test('`node --test` globs expand against the tree, which is how test:smoke is ow
   assert.ok(smoke.length > 1, 'the smoke glob must resolve to real files');
   for (const unit of smoke) {
     assert.ok(integration.includes(unit), `${unit} must be covered by the integration glob`);
+  }
+});
+
+test('coverage expands each check and lane once per audit and still filters each path', (t) => {
+  const lane = {
+    ...model.lanes[0]!,
+    qualifying: true,
+    paths: ['src/**'],
+    pathsIgnore: [],
+    gates: ['lint'] as const,
+    verbatim: ['probe'],
+  };
+  const fixture = {
+    ...model,
+    lanes: [lane],
+    scripts: {
+      ...model.scripts,
+      lint: 'node --test scripts/check-affected/*.test.ts',
+      probe: 'node --test scripts/gate/*.test.ts',
+    },
+  };
+  const reads = t.mock.method(fs, 'readdirSync');
+  for (const count of [1, 2]) {
+    const covered = createCoverage(fixture);
+    const lint = getCheckSpec('lint');
+    assert.ok(covered(lint, null).covered);
+    assert.ok(covered(lint, 'src/test.ts').covered);
+    assert.ok(!covered(lint, 'other/test.ts').covered);
+    assert.equal(reads.mock.callCount(), 2 * count);
   }
 });

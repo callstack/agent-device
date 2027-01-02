@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCmdDetached } from '@agent-device/host-kit/command';
-import { compareVersions } from '@agent-device/host-kit/version';
+import { compareVersions, coreUpdateCommand, updateDistTag } from '@agent-device/host-kit/version';
 import { writeStderr } from './process-exit.ts';
 
 const PACKAGE_NAME = 'agent-device';
@@ -45,7 +45,7 @@ export function maybeRunUpgradeNotifier(options: UpgradeNotifierOptions): void {
   if (shouldShowUpgradeNotice(cache, options.currentVersion)) {
     writeStderr(
       `Update available: ${PACKAGE_NAME} ${options.currentVersion} -> ${cache.latestVersion}. ` +
-        `Run \`npm install -g ${PACKAGE_NAME}@${distTagFor(options.currentVersion)}\` to upgrade the CLI.\n`,
+        `Run \`${coreUpdateCommand(options.currentVersion)}\` to upgrade the CLI.\n`,
     );
     writeUpdateCheckCache(cachePath, {
       ...cache,
@@ -62,7 +62,7 @@ export async function runUpdateCheckWorker(options: UpdateCheckWorkerOptions): P
   const now = Date.now();
   const cache = readUpdateCheckCache(options.cachePath);
 
-  const distTag = distTagFor(options.currentVersion);
+  const distTag = updateDistTag(options.currentVersion);
   try {
     const latestVersion = (await fetchLatestPackageVersion(distTag)) ?? undefined;
     if (!latestVersion || compareVersions(latestVersion, options.currentVersion) <= 0) {
@@ -100,7 +100,7 @@ function shouldEnableUpgradeNotifier(options: UpgradeNotifierOptions): boolean {
 
 function shouldShowUpgradeNotice(cache: UpdateCheckCache, currentVersion: string): boolean {
   if (!cache.latestVersion) return false;
-  if (cachedDistTag(cache) !== distTagFor(currentVersion)) return false;
+  if (cachedDistTag(cache) !== updateDistTag(currentVersion)) return false;
   if (compareVersions(cache.latestVersion, currentVersion) <= 0) return false;
   return cache.prompted !== true;
 }
@@ -110,7 +110,7 @@ function shouldStartBackgroundCheck(
   currentVersion: string,
   now: number,
 ): boolean {
-  if (cachedDistTag(cache) !== distTagFor(currentVersion)) return true;
+  if (cachedDistTag(cache) !== updateDistTag(currentVersion)) return true;
   const checkedAt = parseTimestamp(cache.checkedAt);
   return checkedAt === undefined || now - checkedAt >= UPDATE_CHECK_INTERVAL_MS;
 }
@@ -168,10 +168,6 @@ function spawnBackgroundUpdateCheck(cachePath: string, currentVersion: string): 
 
 function cachedDistTag(cache: UpdateCheckCache): string {
   return cache.distTag ?? 'latest';
-}
-
-function distTagFor(version: string): 'latest' | 'nightly' {
-  return version.includes('-nightly.') ? 'nightly' : 'latest';
 }
 
 async function fetchLatestPackageVersion(distTag: string): Promise<string | undefined> {

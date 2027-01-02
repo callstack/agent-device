@@ -33,6 +33,14 @@ let previousUnsharedDir: string | undefined;
 let previousUnsharedUnavailable: string | undefined;
 let previousPluginHome: string | undefined;
 
+// Every test file shares the run's plugin home. A package that one test installs from npm replaces the
+// workspace source that another test mocks, so npm gets a registry that refuses at once.
+const NPM_WITHOUT_REGISTRY = {
+  npm_config_registry: 'http://127.0.0.1:1',
+  npm_config_fetch_retries: '0',
+};
+const previousNpmConfig = new Map<string, string | undefined>();
+
 // State that a sticky shared directory such as /tmp must not hold, the Swift helper cache's among them, lives
 // in the checkout's ignored .tmp/ instead. Each run gets its own directory there, named like its TMPDIR one,
 // so the same liveness rule prunes what a killed run abandoned.
@@ -77,6 +85,10 @@ export function setup(): void {
   }
   previousPluginHome = process.env.AGENT_DEVICE_HOME;
   process.env.AGENT_DEVICE_HOME = path.join(testRunTmpDir, 'plugin-home');
+  for (const [key, value] of Object.entries(NPM_WITHOUT_REGISTRY)) {
+    previousNpmConfig.set(key, process.env[key]);
+    process.env[key] = value;
+  }
   installWorkspaceReplayPlugins(process.env, true);
 }
 
@@ -95,6 +107,7 @@ export async function teardown(): Promise<void> {
     else process.env.AGENT_DEVICE_HOME = previousPluginHome;
     if (testRunTmpDir) fs.rmSync(testRunTmpDir, { recursive: true, force: true });
     if (unsharedRunDir) fs.rmSync(unsharedRunDir, { recursive: true, force: true });
+    for (const [key, value] of previousNpmConfig) restoreEnv(key, value);
     restoreEnv('TMPDIR', previousTmpDir);
     restoreEnv('AGENT_DEVICE_TEST_UNSHARED_DIR', previousUnsharedDir);
     restoreEnv('AGENT_DEVICE_TEST_UNSHARED_UNAVAILABLE', previousUnsharedUnavailable);

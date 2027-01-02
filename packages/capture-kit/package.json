@@ -123,6 +123,10 @@
       "types": "./src/ios-snapshot-engine/tree.ts",
       "default": "./src/ios-snapshot-engine/tree.ts"
     },
+    "./media-file": {
+      "types": "./src/media-file.ts",
+      "default": "./src/media-file.ts"
+    },
     "./mobile-snapshot-semantics": {
       "types": "./src/mobile-snapshot-semantics.ts",
       "default": "./src/mobile-snapshot-semantics.ts"

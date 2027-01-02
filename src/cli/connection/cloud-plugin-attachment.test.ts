@@ -15,6 +15,6 @@ test('the hosted plugin refusal prints a bare install command for a third-party 
   );
   assert.match(
     String(hostedPluginRequiredError('@agent-device/limrun', false).details?.hint),
-    /agent-device plugins add @agent-device\/limrun@nightly-0\.22, or from/,
+    /agent-device plugins add @agent-device\/limrun@nightly, or from/,
   );
 });

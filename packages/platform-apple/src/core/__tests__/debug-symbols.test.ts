@@ -400,6 +400,59 @@ test('uses address ranges for duplicate text crash image names and supports arm6
   assert.equal(result.matchedImages[0]?.arch, 'arm64_32');
 });
 
+test('symbolicates macOS text crash frames named by executable or bundle identifier', async () => {
+  const dir = await mkdtempForTest('agent-device-debug-macos-images-');
+  const artifact = path.join(dir, 'crash.log');
+  const dsym = path.join(dir, 'Demo App.app.dSYM');
+  await fs.mkdir(dsym);
+  await fs.writeFile(
+    artifact,
+    [
+      'Thread 0 Crashed::  Dispatch queue: com.apple.main-thread',
+      '0   Demo App                      \t       0x100001000 0x100000000 + 4096',
+      '1   com.example.Demo              \t0x0000000100002000 0x100000000 + 8192',
+      '2   AppKit                        \t       0x200001000 -[NSApplication run] + 368',
+      '',
+      'Binary Images:',
+      `       0x200000000 -        0x20000ffff com.apple.AppKit (6.9) <${OTHER_UUID}> /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit`,
+      `       0x100000000 -        0x10000ffff com.example.Demo (1.0 - 1) <${UUID}> /Applications/Demo App.app/Contents/MacOS/Demo App`,
+      '',
+    ].join('\n'),
+  );
+
+  const result = await withCommandExecutorOverride(
+    (cmd, args) => {
+      if (cmd === 'xcrun') {
+        return Promise.resolve({ stdout: `/tools/${args.at(-1)}\n`, stderr: '', exitCode: 0 });
+      }
+      if (cmd === '/tools/dwarfdump') {
+        return Promise.resolve({
+          stdout: `UUID: ${UUID} (arm64) ${dsym}/Contents/Resources/DWARF/Demo App\n`,
+          stderr: '',
+          exitCode: 0,
+        });
+      }
+      if (cmd === '/tools/atos') {
+        assert.deepEqual(args.slice(-2), ['0x100001000', '0x100002000']);
+        return Promise.resolve({ stdout: 'crash + 4\nmain + 12\n', stderr: '', exitCode: 0 });
+      }
+      return undefined;
+    },
+    async () => await symbolicateCrashArtifact({ cwd: process.cwd(), artifact, dsym }),
+  );
+
+  assert.equal(result.symbolicatedFrames, 2);
+  assert.equal(result.matchedImages[0]?.name, 'Demo App');
+  assert.deepEqual(
+    result.crash.topFrames.map(({ image, symbol }) => ({ image, symbol })),
+    [
+      { image: 'Demo App', symbol: 'crash + 4' },
+      { image: 'Demo App', symbol: 'main + 12' },
+      { image: 'AppKit', symbol: undefined },
+    ],
+  );
+});
+
 test('keeps atos output aligned and ignores unsymbolicated address echoes', async () => {
   const dir = await mkdtempForTest('agent-device-debug-atos-align-');
   const artifact = path.join(dir, 'crash.log');

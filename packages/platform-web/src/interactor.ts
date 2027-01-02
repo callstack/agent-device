@@ -64,7 +64,7 @@ export async function createWebInteractor(
         { backend: 'web' },
       );
       return stampSnapshotIdentity(
-        { nodes: result.nodes, truncated: result.truncated ?? false },
+        { ...result, truncated: result.truncated ?? false },
         { backend: 'web', producer: 'agent-browser' },
       );
     },

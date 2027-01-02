@@ -16,7 +16,7 @@ import {
   providerRuntimeInstance,
 } from '@agent-device/contracts/platform-runtime';
 import { LEASE_REASONS } from '@agent-device/contracts/lease-scope';
-import { createAdbProvider } from './adb.ts';
+import { createAdbProvider, type Reverses } from './adb.ts';
 import type { AndroidClipboardShellSupport } from '@agent-device/contracts/android-clipboard-support';
 import type { AndroidAdbProvider } from '@agent-device/platform-android/mechanics';
 import { matchesPlatformSelector, type DeviceInfo } from '@agent-device/kernel/device';
@@ -44,6 +44,8 @@ type LeaseSession = { leaseId: string; device: DeviceInfo };
 export type AdcSession = LeaseSession & {
   socketSpec: string;
   adb: AndroidAdbProvider;
+  reverses: Reverses;
+  requireOnline(): void;
   clipboard:
     | { kind: 'unprobed' }
     | { kind: 'probing'; pending: Promise<AndroidClipboardShellSupport> }
@@ -232,6 +234,7 @@ export function createLeaseRegistration<Session extends LeaseSession, Tunnel ext
     await table.release(leaseId);
     throw new AppError('COMMAND_FAILED', 'The ADC device connection ended.', {
       reason: LEASE_REASONS.instanceEnded.reason,
+      hint: 'Open the app again in the same session. If that fails, connect again.',
     });
   }
   const owner = providerRuntimeOwner('adc', instance);
@@ -359,13 +362,20 @@ export function createRegistration(
       const route = android.createAdbRoute({
         teardown: createAdbProvider(device.id, () => tunnel.socketSpec, env).exec,
       });
-      const adb = createAdbProvider(device.id, () => requireLive().socketSpec, env, route);
+      const socket = () => {
+        const { socketSpec } = requireLive();
+        tunnel.requireOnline();
+        return socketSpec;
+      };
+      const adb = createAdbProvider(device.id, socket, env, route, tunnel);
       return {
         session: {
           leaseId,
           socketSpec: tunnel.socketSpec,
           device,
           adb,
+          reverses: tunnel.reverses,
+          requireOnline: tunnel.requireOnline,
           clipboard: { kind: 'unprobed' },
         },
         retire: () => android.closeAdbRoute(route),

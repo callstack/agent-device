@@ -773,6 +773,7 @@ test('early registered messages wake one poll and keep the first receipt without
   const now = virtualClock();
   const started = now.value;
   let received = 0;
+  let startupPolls = 0;
   spawn.mockImplementation(
     planRegisteredDaemonLaunches([
       {
@@ -787,6 +788,7 @@ test('early registered messages wake one poll and keep the first receipt without
     ]),
   );
   pause.mockImplementationOnce(async (ms, signal) => {
+    startupPolls += 1;
     assert.equal(ms, 100);
     await waitForFixtureFile(path.join(paths.baseDir, 'registration-held'));
     assert.ok(signal && !signal.aborted);
@@ -797,6 +799,10 @@ test('early registered messages wake one poll and keep the first receipt without
     assert.equal(received, 1);
   });
   pause.mockImplementation(async (ms, signal) => {
+    // Retiring the child at the ceiling waits for its exit through this same `sleep`, as many times
+    // as the host needs to end it. Those waits are not startup polls.
+    if (Date.now() >= started + 30_000) return await actualRetry.sleep(ms);
+    startupPolls += 1;
     assert.equal(ms, 100);
     assert.equal(signal, undefined);
     now.value = started + 10_000;
@@ -808,7 +814,7 @@ test('early registered messages wake one poll and keep the first receipt without
   const failure = await expectStartupFailure(sendToDaemon(request(paths)));
   assert.equal(failure.details?.reason, 'startup-ceiling');
   assert.equal(startupPhases(failure).registered, 1_000);
-  assert.equal(pause.mock.calls.length, 2);
+  assert.equal(startupPolls, 2);
 });
 
 test('a planted symlink named like an old marker file is never followed or modified by a full start', async (t) => {

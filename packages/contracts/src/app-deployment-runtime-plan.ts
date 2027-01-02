@@ -18,4 +18,6 @@ export const readySendPushNotificationUse = defineUse({
   required: ['ensureReady', 'sendPushNotification'],
 });
 
+export const readyAddMediaUse = defineUse({ required: ['ensureReady', 'addMedia'] });
+
 export const pullAppGroupFileUse = defineUse({ required: ['pullAppGroupFile'] });

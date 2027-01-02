@@ -35,7 +35,7 @@ export type HarmonyHdcRunner = Readonly<{
     args: readonly string[],
     options?: HarmonyHdcOptions,
   ): Promise<HarmonyCommandResult>;
-  /** Runs `hdc shell <words>`; every word is escaped for HDC's double-quoted transport. */
+  /** Runs `hdc shell <words>`; every word reaches the device command unchanged. */
   runShell(
     device: Pick<DeviceInfo, 'id'>,
     words: readonly ShellWord[],
@@ -97,7 +97,7 @@ function deviceShellPrefix(device: Pick<DeviceInfo, 'id'>): readonly string[] {
 
 /**
  * HDC argv for one discovered target: the target selection ahead of the command. A `shell` argv
- * reaching this point would be quoted twice by HDC, so it is refused — shell words take
+ * reaching this point was not quoted for the device shell, so it is refused — shell words take
  * {@link HarmonyHdcRunner.runShell}, which mints its argv with {@link deviceShellArgv}.
  */
 function targetArgv(args: readonly string[], prefix: readonly string[] = []): readonly string[] {
