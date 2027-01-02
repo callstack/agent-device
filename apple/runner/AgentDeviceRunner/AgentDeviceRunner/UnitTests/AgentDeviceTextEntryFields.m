@@ -107,7 +107,7 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
     tap.delegate = self;
     [self addGestureRecognizer:tap];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-prefill"]) {
-      self.text = @"seedvalue";
+      self.text = [NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-price"] ? @"$0.00" : @"seedvalue";
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-placeholder"]) {
       self.placeholder = @"seedvalue";
@@ -134,6 +134,20 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
   [super selectAll:sender];
 }
 
+- (void)textFieldDidChangeSelection:(UITextField *)textField {
+  if (!textField.selectedTextRange || textField.selectedTextRange.isEmpty) return;
+  NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-caret-at-end"]) {
+    UITextPosition *end = textField.endOfDocument;
+    textField.selectedTextRange = [textField textRangeFromPosition:end toPosition:end];
+  }
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-selection-moves-focus"]) {
+    for (UIView *view in textField.superview.subviews) {
+      if ([view.accessibilityIdentifier isEqualToString:@"agent-device-text-entry-neighbour"]) [view becomeFirstResponder];
+    }
+  }
+}
+
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)textField {
   (void)textField;
   return ![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-refuse-focus"];
@@ -153,6 +167,17 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
         [textField resignFirstResponder];
       });
     }
+    return NO;
+  }
+  NSString *typed = [textField.text stringByReplacingCharactersInRange:range withString:string];
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-restores-old-text"] && [typed isEqualToString:@"+"]) {
+    textField.text = @"seedvalue";
+    return NO;
+  }
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-price"]) {
+    NSCharacterSet *other = NSCharacterSet.decimalDigitCharacterSet.invertedSet;
+    NSInteger cents = [[typed componentsSeparatedByCharactersInSet:other] componentsJoinedByString:@""].integerValue;
+    textField.text = [NSString stringWithFormat:@"$%ld.%02ld", (long)(cents / 100), (long)(cents % 100)];
     return NO;
   }
   if ((range.length > 0 && range.length == textField.text.length && string.length == 0 &&

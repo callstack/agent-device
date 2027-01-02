@@ -289,12 +289,28 @@ agent-device version, and a configured `iosXctestrunFile` must be too, so no pee
 It is a lifecycle read, so the activation preflight is skipped and the state reported is the one
 the app is in, not the one a repair would leave.
 
-With `simulatorFieldEdits: true`, an eligible simulator replacement binds the focused AX element
-to the XCTest snapshot by process, element hash and element ID. It verifies the full UTF-16
-selection before one HID Delete. A missing keyboard service or an unconfirmed clear stops the
-replacement. The runner checks the original responder before each grapheme and calls
-`insertText:` on it. It keeps the warmup read and replacement verification. No failed edit
-switches to XCTest. See ADR 0011 for eligibility.
+With `simulatorFieldEdits: true`, the runner edits the field directly when all of these are true before the first edit:
+
+- The simulator runs iOS 27.1 or later.
+- The replacement is 1 to 64 UTF-16 units, has no control characters and no typing delay. Joined emoji contain a format character that counts as one.
+- The target is a `textField` with an identifier and keyboard focus.
+- The field is empty or its text is readable. Neither the old nor the new text equals the placeholder.
+- The focused AX element binds to the XCTest snapshot by process, element hash and element ID.
+- If the field has text, it keeps a selection of all of it. A field that forces the caret to the end does not.
+
+If one is false, the runner keeps the normal route. If one of the last two is false, `runner.log` has
+`route=simulator-field-edits outcome=unavailable` and the reason. After the first edit the route does not change.
+A replacement whose synthesized clear fell back also keeps the normal route.
+
+This route sends no key and needs no keyboard HID service. Right before typing, the runner checks that the bound
+element still shows the old text, empty or not, and selects it. The first `insertText:` replaces it. If the check or
+the selection fails, the runner reads the original field again. The normal route continues only if that field still
+has keyboard focus. Otherwise the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and edits nothing.
+The runner checks the original responder before each grapheme and calls `insertText:` on it.
+It waits 20 ms after each one, because SwiftUI drops `onChange(of:)` calls when two edits share a frame.
+It keeps the warmup read and replacement verification, which compares the result with the old text. If old text can
+be left in the field, the runner returns `TEXT_ENTRY_MISMATCH`. One exception: if the old text has letters or digits
+and the result has exactly those of the request, only separators differ, as in `(555) 010-0199`. That result is unconfirmed.
 
 By default on an iOS Simulator, `fill` chooses how to clear a readable, non-empty field on the first pass.
 If the field reports keyboard focus, the runner prepares the simulator keyboard HID service for Delete.

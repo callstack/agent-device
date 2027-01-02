@@ -41,6 +41,30 @@ extension RunnerTests {
     }
   }
 
+  /// Typing over a selection has no clear in between, so old text that is left must never pass.
+  func testReplacedSelectionIsJudgedAgainstTheOldText() {
+    let cases: [(String, String, String, Bool?)] = [
+      ("999", "+48123", "99948123", false),
+      ("old", "birch", "oldbirch", false),
+      ("old", "xy", "oldy", false),
+      ("abc", "xy", "abxy", false),
+      ("123", "abc", "123", false),
+      ("--", "ab", "--ab", false),
+      ("7", "7", "7", true),
+      ("old", "birch", "birch", true),
+      ("$0.00", "$12.34", "$12.34", true),
+      ("12 34", "1234", "12 34", nil),
+      ("(555) 010-0000", "5550100199", "(555) 010-0199", nil),
+    ]
+    for (before, requested, after, verified) in cases {
+      let result = Self.replacementTextEntryResult(
+        requested: requested, baseline: Self.otpObservation(before), observed: Self.otpObservation(after), replacesSelection: true
+      )
+      XCTAssertEqual(result.verified, verified, "\(before) + \(requested) -> \(after)")
+      XCTAssertEqual(result.unconfirmed?.before, verified == nil ? before : nil)
+    }
+  }
+
   func testReplacementMismatchHintNamesAnOverlayOnlyForAnEmptyReadBack() {
     XCTAssertTrue(Self.replacementMismatchHint(observedText: "").contains("overlay"))
     XCTAssertFalse(Self.replacementMismatchHint(observedText: "ada").contains("overlay"))
