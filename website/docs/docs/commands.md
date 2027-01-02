@@ -1289,6 +1289,10 @@ agent-device gesture tap 80 300 200 450 --count 20 --pause-ms 100 # repeated two
 
 A successful `click` or `press` means the action was sent to where the command found the target. It does not confirm that the element received it or that the screen changed. When the next step depends on it, add `--verify` (reports `changedFromBefore`), add `--settle` (returns the diff once the UI goes quiet), or follow with `wait <selector>`. Before you retry a failed interaction, see [Retry after a failed command](#retry-after-a-failed-command).
 
+With `--verify`, `evidence.changedFromBefore` can be `true` even when the digest stays the same. The digest covers node types, labels and identifiers. Verification also compares the `checked`, `selected` and `enabled` states that the snapshot reports. It compares `value` only outside text fields. A surface transition reports `true` without comparing nodes. Without a baseline, the field is absent.
+
+A switch flip counts when `checked` changes. A slider movement counts when the snapshot reports a new `value`. Android snapshots report `value` only for text fields, so moving a slider alone can leave `changedFromBefore` at `false`. An unrelated change such as a progress bar advancing can also give `true`.
+
 `--settle` reads the tree in the same view as the refs you last read: the full tree after `snapshot`, the interactive view after `snapshot -i`.
 
 On iOS Simulator, the default simulator snapshot includes the prediction strip in the measured keyboard area when it sits directly above the keys. A press by ref or selector on a row behind the strip fails with `tap_keyboard_occludes_target`. A raw-coordinate press still dispatches. If the last snapshot places the point behind the keyboard and outside its known controls, the command warns you.
