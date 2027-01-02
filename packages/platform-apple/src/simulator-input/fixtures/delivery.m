@@ -1,7 +1,17 @@
 #import <Foundation/Foundation.h>
+#import "SimulatorHID.h"
+static CFTypeRef recordedFrame(const RunnerHIDFunctions *functions, uint64_t sender, const CGPoint *points,
+                               uint32_t count, uint32_t mask, Boolean touching) {
+  (void)functions, (void)sender, (void)points, (void)count, (void)touching;
+  return CFBridgingRetain(@(mask));
+}
+#define SimulatorCreateHandFrame recordedFrame
+#define NSClassFromString(name) ([name isEqual:@"CADisplay"] ? NSClassFromString(@"TestPanel") : NSClassFromString(name))
 #define main simulatorInputMain
 #import "SimulatorInput.m"
 #undef main
+#undef NSClassFromString
+#undef SimulatorCreateHandFrame
 #include <assert.h>
 
 static dispatch_semaphore_t reading, resumeRead;
@@ -9,7 +19,9 @@ static dispatch_semaphore_t reading, resumeRead;
 @interface AXElement : NSObject
 @end
 @implementation AXElement
++ (int)pid { return 42; }
 + (id)primaryApp {
+  if (!reading) return self;
   dispatch_semaphore_signal(reading);
   dispatch_semaphore_wait(resumeRead, DISPATCH_TIME_FOREVER);
   return nil;
@@ -44,6 +56,15 @@ static CFTypeRef property(CFTypeRef service, CFStringRef key) {
   return CFBridgingRetain(properties[(__bridge NSString *)key]);
 }
 
+static CFArrayRef copyServices(CFTypeRef client) {
+  return (CFArrayRef)CFRetain(client);
+}
+
+static uint64_t touchscreenSender(NSArray *services, NSString *uuid) {
+  uint64_t sender = 0;
+  return selectTouchscreen((__bridge CFTypeRef)services, uuid, &sender) ? 0 : sender;
+}
+
 static CFTypeRef registryID(CFTypeRef service) {
   return (__bridge CFTypeRef)((__bridge NSDictionary *)service)[@"registryID"];
 }
@@ -55,8 +76,11 @@ static int failOnce(CFTypeRef element, long attribute, CFTypeRef *value) {
   return -25204;
 }
 
+#include "dispatch.h"
+
 int main(void) {
   @autoreleasepool {
+    verifyDispatch();
     TestDisplay *display = [TestDisplay new];
     TestDisplay *secondary = [TestDisplay new];
     assert(!displayRefusal(display, @[display]));
@@ -87,6 +111,7 @@ int main(void) {
     assert(supportsLegacyTouch((NSOperatingSystemVersion){26, 5, 0}));
     assert(!supportsLegacyTouch((NSOperatingSystemVersion){26, 4, 0}));
     assert(!supportsLegacyTouch((NSOperatingSystemVersion){27, 0, 0}));
+    hid.copyServices = copyServices;
     hid.copyServiceProperty = property;
     hid.getServiceRegistryID = registryID;
     NSDictionary *integrated = @{@"PrimaryUsagePage": @13, @"PrimaryUsage": @4,
@@ -106,20 +131,32 @@ int main(void) {
     second[@"displayUUID"] = @"panel";
     assert(touchscreenSender(@[integrated, second], @"panel") == 42);
     assert(!touchscreenSender(@[integrated, second], @"wrong"));
-    NSDictionary *boot = @{@"Transport": @"CoreDevice", @"Built-In": @1};
-    assert(servesDisplay((__bridge CFTypeRef)boot, nil));
-    assert(!servesDisplay((__bridge CFTypeRef)boot, @"main"));
-    assert(!servesDisplay((__bridge CFTypeRef)@{@"Built-In": @1}, nil));
-    assert(!servesDisplay((__bridge CFTypeRef)@{@"Transport": @"CoreDevice"}, nil));
-    NSMutableDictionary *panel = boot.mutableCopy;
+    NSMutableDictionary *panel = second.mutableCopy;
+    [panel removeObjectForKey:@"Transport"];
+    panel[@"registryID"] = @17;
+    assert(touchscreenSender(@[panel], @"panel") == 17);
+    second[@"Transport"] = @"USB";
+    assert(!touchscreenSender(@[panel, second], @"panel"));
+    assert(!touchscreenSender(@[second, panel], @"panel"));
+    second[@"Transport"] = @1;
+    assert(!touchscreenSender(@[panel, second], @"panel"));
+    panel[@"Transport"] = @"CoreDevice";
+    second[@"Transport"] = @"CoreDevice";
+    assert(touchscreenSender(@[second, panel], @"panel") == 17);
+    [panel removeObjectForKey:@"DisplayIntegrated"];
+    [panel removeObjectForKey:@"displayUUID"];
+    assert(!touchscreenSender(@[panel], nil));
+    panel[@"Built-In"] = @1;
+    assert(touchscreenSender(@[panel], nil) == 17);
+    assert(!touchscreenSender(@[panel], @"main"));
     panel[@"DisplayIntegrated"] = @0;
-    assert(!servesDisplay((__bridge CFTypeRef)panel, nil));
+    assert(!touchscreenSender(@[panel], nil));
     panel[@"DisplayIntegrated"] = @1;
-    assert(servesDisplay((__bridge CFTypeRef)panel, nil));
+    assert(touchscreenSender(@[panel], nil) == 17);
     panel[@"displayUUID"] = @"main";
-    assert(!servesDisplay((__bridge CFTypeRef)panel, nil));
-    assert(!servesDisplay((__bridge CFTypeRef)panel, @"other"));
-    assert(servesDisplay((__bridge CFTypeRef)panel, @"main"));
+    assert(!touchscreenSender(@[panel], nil));
+    assert(!touchscreenSender(@[panel], @"other"));
+    assert(touchscreenSender(@[panel], @"main") == 17);
 
     atomic_store(&shared.expected, 42);
     atomic_store(&shared.front, 42);
@@ -167,8 +204,11 @@ int main(void) {
     Occurrence *event = [Occurrence new];
     event.pid = 42;
     event.kind = 1;
+    const uint64_t beforeDown = atomic_load(&deliveryEpoch);
     event.touchIdentifier = 71;
     dispatchBoundary(NULL, (__bridge CFTypeRef)event, NO);
+    [listener receive:event epoch:beforeDown];
+    assert(shared.hand.count == 0);
     event.touchIdentifier = 90;
     [listener touchDeliveryDidObserveOccurrence:event];
     [listener touchDeliveryDidObserveOccurrence:event];
@@ -178,7 +218,10 @@ int main(void) {
     assert(atomic_load(&shared.allDown));
     event.kind = 2;
     event.touchIdentifier = 90;
+    const uint64_t beforeLift = atomic_load(&deliveryEpoch);
     dispatchBoundary(NULL, (__bridge CFTypeRef)event, YES);
+    [listener receive:event epoch:beforeLift];
+    assert(shared.hand.lifted == 0);
     event.touchIdentifier = 80;
     [listener touchDeliveryDidObserveOccurrence:event];
     event.touchIdentifier = 70;

@@ -5,7 +5,7 @@
 //         {"prepare":true} waits for a sender with a delivery observer.
 //         Keep stdin open: its end cancels the contact, so a host that dies leaves no finger down.
 // stdout: one JSON line {"ok","reason","message","delivery",...}. `delivery` is what the caller may assume:
-//         none (no touch was sent), cancelled, unconfirmed (it may have acted), or complete.
+//         none (no touch was sent), cancelled (cancel sent, delivery unknown), unconfirmed (it may have acted), or complete.
 //
 // Two processes run. This one supervises (Supervisor.h), and its child sends the contact. Either one ends the
 // contact when the other dies. Nothing is sent again after a failure.
@@ -27,7 +27,6 @@
 #import <pthread.h>
 #import <spawn.h>
 
-enum { kDigitizerPage = 13, kTouchScreen = 4 };
 // The simulator must report the touch-down before the finger may lift, and well before a long press.
 static const double kReceiptLimitMs = 250, kLiftReceiptLimitMs = 500;
 // The app in front: how often it is read, and the maximum age of a reading before or during a touch.
@@ -115,20 +114,8 @@ static id frontApp(int *pid) {
   return app;
 }
 
-static BOOL serviceIs(CFTypeRef service, CFStringRef key, id wanted) {
-  id value = CFBridgingRelease(hid.copyServiceProperty(service, key));
-  return [value isEqual:wanted];
-}
-
 static BOOL supportsLegacyTouch(NSOperatingSystemVersion version) {
   return version.majorVersion == 26 && (version.minorVersion == 2 || version.minorVersion == 5);
-}
-static BOOL servesDisplay(CFTypeRef service, NSString *uuid) {
-  if (uuid) return serviceIs(service, CFSTR("displayUUID"), uuid);
-  if (CFBridgingRelease(hid.copyServiceProperty(service, CFSTR("displayUUID")))) return NO;
-  id integrated = CFBridgingRelease(hid.copyServiceProperty(service, CFSTR("DisplayIntegrated")));
-  if (!serviceIs(service, CFSTR("Built-In"), @1)) return NO;
-  return integrated ? [integrated isEqual:@1] : serviceIs(service, CFSTR("Transport"), @"CoreDevice");
 }
 // Even an unlit second panel can become active while a contact or edit is in progress.
 static NSString *displayRefusal(id display, NSArray *displays) {
@@ -142,34 +129,18 @@ static NSString *displayRefusal(id display, NSArray *displays) {
   }
   return builtIn == 1 ? nil : @"a single built-in display is required";
 }
-// A UUID binds multiple CoreDevice services to one panel. Without it we need
-// exactly one built-in touchscreen, even if a second service has no registry ID.
-static uint64_t touchscreenSender(NSArray *services, NSString *uuid) {
-  BOOL found = NO;
-  uint64_t coreDevice = 0, other = 0;
-  NSUInteger others = 0;
-  for (id item in services) {
-    CFTypeRef service = (__bridge CFTypeRef)item;
-    if (!serviceIs(service, CFSTR("PrimaryUsagePage"), @(kDigitizerPage)) ||
-        !serviceIs(service, CFSTR("PrimaryUsage"), @(kTouchScreen)) || !servesDisplay(service, uuid)) continue;
-    if (!uuid && found) return 0;
-    found = YES;
-    const uint64_t identity = [(__bridge NSNumber *)hid.getServiceRegistryID(service) unsignedLongLongValue];
-    if (!identity) continue;
-    if (serviceIs(service, CFSTR("Transport"), @"CoreDevice")) coreDevice = coreDevice ? MIN(coreDevice, identity) : identity;
-    else if (!CFBridgingRelease(hid.copyServiceProperty(service, CFSTR("Transport")))) { other = identity; others++; }
-  }
-  return coreDevice ?: others == 1 ? other : 0;
+static NSString *selectTouchscreen(CFTypeRef client, NSString *uuid, uint64_t *sender) {
+  NSString *failure = RunnerSelectHIDServiceSender(
+    &hid, client, RunnerDigitizerUsagePage, RunnerTouchScreenUsage, @"touchscreen", @"the main display",
+    uuid, uuid == nil, sender, NULL);
+  if (failure) return failure;
+  return *sender ? nil : @"the touchscreen service has no registry identity";
 }
 
-// Touches reach the app only with a touchscreen service of its display as their sender. The oldest
-// CoreDevice service was made at boot and stays; the others come and go with their clients.
 static NSString *selectSender(CFTypeRef client, id display, uint64_t *sender) {
   NSString *uuid = ask(display, "uniqueId");
   if (!uuid && !supportsLegacyTouch(NSProcessInfo.processInfo.operatingSystemVersion)) return @"the main display has no identity";
-  NSArray *services = CFBridgingRelease(hid.copyServices(client));
-  *sender = touchscreenSender(services, uuid);
-  return *sender ? nil : @"the main display has no unambiguous touchscreen service";
+  return selectTouchscreen(client, uuid, sender);
 }
 
 static CFTypeRef createFrame(const ContactFrame *frame, CGSize screen, uint32_t mask, Boolean touching) {
@@ -200,7 +171,9 @@ static _Atomic uint64_t deliveryEpoch;
 @end
 @implementation DeliveryObserver
 - (void)touchDeliveryDidObserveOccurrence:(id)occurrence {
-  const uint64_t epoch = atomic_load(&deliveryEpoch);
+  [self receive:occurrence epoch:atomic_load(&deliveryEpoch)];
+}
+- (void)receive:(id)occurrence epoch:(uint64_t)epoch {
   @synchronized (self) {
     if (epoch != atomic_load(&deliveryEpoch)) return;
     [self record:occurrence];
@@ -365,18 +338,18 @@ typedef struct {
 // Why a contact with its finger down may not go on. It is asked before every event, so nothing follows a reason.
 static Failure stopReason(double began) {
   const double now = nowMs();
-  if (atomic_load(&shared.stop)) return fail(@"stopped", @"the host stopped the contact; it was cancelled");
+  if (atomic_load(&shared.stop)) return fail(@"stopped", @"the host stopped the contact; a cancel was sent");
   const int stranger = atomic_load(&shared.stranger);
-  if (stranger) return fail(@"wrong-receiver", [NSString stringWithFormat:@"process %d got the touch; the contact was cancelled", stranger]);
+  if (stranger) return fail(@"wrong-receiver", [NSString stringWithFormat:@"process %d got the touch; a cancel was sent", stranger]);
   const double frontAt = atomic_load(&shared.frontAt);
   if (atomic_load(&shared.front) != atomic_load(&shared.expected)) {
-    return fail(@"foreground-changed", @"the expected app is no longer in front; the contact was cancelled");
+    return fail(@"foreground-changed", @"the expected app is no longer in front; a cancel was sent");
   }
   if (now - frontAt > kFrontReadLimitMs) {
-    return fail(@"foreground-unproven", @"the simulator stopped naming the app in front; the contact was cancelled");
+    return fail(@"foreground-unproven", @"the simulator stopped naming the app in front; a cancel was sent");
   }
   if (reportsTouchDown && !atomic_load(&shared.allDown) && now - began > kReceiptLimitMs) {
-    return fail(@"input-lost", @"the simulator did not report the touch-down; the contact was cancelled");
+    return fail(@"input-lost", @"the simulator did not report the touch-down; a cancel was sent");
   }
   return (Failure){0};
 }
@@ -412,7 +385,13 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     }
     promptMs = contactPromptLimit(answered - asked);
   }
-  id display = ask(NSClassFromString(@"CADisplay"), "mainDisplay");
+  Class displays = NSClassFromString(@"CADisplay");
+  id display = ask(displays, "mainDisplay");
+  uint64_t current = 0;
+  if (displayRefusal(display, ask(displays, "displays")) || selectSender(client, display, &current) || current != touchscreen) {
+    outcome.failure = fail(@"unavailable", @"the touchscreen identity could not be confirmed; nothing was sent");
+    return outcome;
+  }
   CFTypeRef cancel = createFrame(&from, screen, RunnerDigitizerRange | RunnerDigitizerTouch | RunnerDigitizerCancel, false);
 
   frontDone = dispatch_semaphore_create(0);
@@ -460,15 +439,15 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     planned = !settled && planned < to.ms ? fmin(planned + kFrameMs, to.ms) : planned + kFrameMs;
     waitUntil(began + planned);
     const double now = nowMs(), late = now - began - planned;
-    outcome.failure = late > kStallLimitMs ? fail(@"host-stalled", @"the host held the contact up; it was cancelled") : stopReason(began);
+    outcome.failure = late > kStallLimitMs ? fail(@"host-stalled", @"the host held the contact up; a cancel was sent") : stopReason(began);
     if (!outcome.failure.reason && ![rotation isEqual:displayRotation(display)]) {
-      outcome.failure = fail(@"orientation-unverified", @"the display rotated during contact; the contact was cancelled");
+      outcome.failure = fail(@"orientation-unverified", @"the display rotated during contact; a cancel was sent");
     }
     if (!outcome.failure.reason && settled && travelAt < 0 && now - began > kStartLimitMs) {
-      outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; the contact was cancelled");
+      outcome.failure = fail(@"app-unresponsive", @"the app did not answer after the touch-down; a cancel was sent");
     }
     if (!outcome.failure.reason && travelEnded >= 0 && now - travelEnded > kSettleLimitMs) {
-      outcome.failure = fail(@"app-unresponsive", @"the app did not keep up with the scroll; the contact was cancelled, and the content may have moved");
+      outcome.failure = fail(@"app-unresponsive", @"the app did not keep up with the scroll; a cancel was sent, and the content may have moved");
     }
     if (outcome.failure.reason) break;
     // A missed frame is not made up for: that would send a burst of moves.
@@ -494,7 +473,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
     if (moved(&next, &at)) {
       CFTypeRef move = createFrame(&next, screen, RunnerDigitizerPosition, true);
       if (!move) {
-        outcome.failure = fail(@"unavailable", @"a move could not be created; the contact was cancelled");
+        outcome.failure = fail(@"unavailable", @"a move could not be created; a cancel was sent");
         break;
       }
       hid.dispatchEvent(client, move);
@@ -521,7 +500,7 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   }
 
   CFTypeRef lift = outcome.failure.reason ? NULL : createFrame(&at, screen, RunnerDigitizerRange | RunnerDigitizerTouch, false);
-  if (!lift && !outcome.failure.reason) outcome.failure = fail(@"unavailable", @"the lift could not be created; the contact was cancelled");
+  if (!lift && !outcome.failure.reason) outcome.failure = fail(@"unavailable", @"the lift could not be created; a cancel was sent");
   if (!lift) {
     dispatchCancel(&(Ending){client, cancel});
     write(kLink, "E", 1);
@@ -533,10 +512,13 @@ static Outcome perform(CFTypeRef client, const ContactFrame *points, size_t coun
   write(kLink, "E", 1);
   CFRelease(lift);
   CFRelease(cancel);
-  while (!atomic_load(&shared.lifted) && nowMs() - ended < kLiftReceiptLimitMs) waitUntil(nowMs() + 1);
-  const BOOL confirmed = (!reportsTouchDown || atomic_load(&shared.allDown)) && atomic_load(&shared.lifted) && !atomic_load(&shared.stranger);
+  while (!atomic_load(&shared.lifted) && !atomic_load(&shared.stranger) && nowMs() - ended < kLiftReceiptLimitMs) waitUntil(nowMs() + 1);
+  const int stranger = atomic_load(&shared.stranger);
+  const BOOL confirmed = !stranger && (!reportsTouchDown || atomic_load(&shared.allDown)) && atomic_load(&shared.lifted);
   outcome.delivery = confirmed ? @"complete" : @"unconfirmed";
-  if (!confirmed) {
+  if (stranger) {
+    outcome.failure = fail(@"wrong-receiver", [NSString stringWithFormat:@"process %d received the contact; the lift was sent and the app may have acted", stranger]);
+  } else if (!confirmed) {
     outcome.failure = fail(@"input-lost", @"the simulator did not confirm that the expected app got the touch and its lift; it may have acted");
   }
   return outcome;
@@ -783,15 +765,17 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   NSMutableData *order = [NSMutableData dataWithBytes:&touchscreen length:sizeof touchscreen];
   [order appendData:line];
   [order appendBytes:"\n" length:1];
+  // No grant is possible if the order could not be written. Reap the idle sender directly.
   const BOOL ordered = sendAll(link, order.bytes, order.length);
   const Supervision supervision = {
     .sender = sender, .link = link, .host = STDIN_FILENO, .stop = &shared.stop, .cancel = dispatchCancel, .context = &ending,
-    .prepareMs = ordered ? kPrepareLimitMs : 0,
+    .prepareMs = kPrepareLimitMs,
     .contactMs = duration + ([plan[@"settled"] boolValue] ? kStartLimitMs + kSettleLimitMs : 0) +
       kReceiptLimitMs + kLiftReceiptLimitMs + kSupervisorMarginMs,
     .stopMs = kStopLimitMs,
   };
-  const Supervised result = supervise(&supervision);
+  const Supervised result = ordered ? supervise(&supervision)
+    : (Supervised){.fenced = superviseReap(sender, true, kReapLimitMs)};
   if (!result.reusable) {
     close(link);
     worker->pid = 0;
@@ -811,7 +795,7 @@ static NSData *superviseContact(NSData *line, CGSize screen, Sender *worker, BOO
   outcome.failure = fail(result.stopped ? @"stopped" : result.timedOut ? @"sender-hung" : @"sender-died",
                          [NSString stringWithFormat:@"the process that sends the contact %@; %@", result.timedOut ? @"hung" : @"ended early",
                           !mayHaveActed ? @"nothing was sent" : !result.fenced ? @"its end was not confirmed, and it may have acted"
-                          : result.cancelled ? @"the contact was cancelled, and it may have acted" : @"the contact ended, and it may have acted"]);
+                          : result.cancelled ? @"a cancel was sent, and it may have acted" : @"the contact ended, and it may have acted"]);
   return reportLine(outcome);
 }
 
