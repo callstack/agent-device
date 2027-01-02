@@ -774,6 +774,8 @@ test('only opted-in handheld simulator fills request keyboard-preserving field e
   for (const [device, setting, enabled] of [
     [IOS_TEST_SIMULATOR, '1', true],
     [IOS_TEST_SIMULATOR, 'true', true],
+    [IOS_TEST_SIMULATOR, 'yes', true],
+    [IOS_TEST_SIMULATOR, 'on', true],
     [IOS_TEST_SIMULATOR, '0', undefined],
     [IOS_TEST_SIMULATOR, undefined, undefined],
     [IOS_TEST_DEVICE, '1', undefined],

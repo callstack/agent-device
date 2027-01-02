@@ -10,12 +10,27 @@ extension RunnerTests {
     let field = try launchTextEntryWitness(prefilled: true, extra: ["--agent-device-text-entry-witness-caret-at-end"])
     defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
     field.tap()
-    let command = try runnerCommandFixture(
-      #"{"command":"type","text":"birch","textEntryMode":"replace","x":\#(field.frame.midX),"y":\#(field.frame.midY),"simulatorFieldEdits":true}"#
-    )
-    let response = try executeTypeCommand(activeApp: app, command: command)
+    let response = try executeWitnessEntry(field, text: "birch", fieldEdits: true)
     XCTAssertTrue(response.ok, String(describing: response.error))
     XCTAssertEqual(field.value as? String, "birch")
+    XCTAssertGreaterThan(try textEntryWitnessCounts().selections, 0)
+  }
+
+  @MainActor
+  func testFieldThatMovesTheFocusWhenSelectedLeavesTheOtherFieldAlone() throws {
+    guard #available(iOS 27.1, *) else { throw XCTSkip("Requires iOS 27.1") }
+    let field = try launchTextEntryWitness(extra: [
+      "--agent-device-text-entry-moves-on-focus", "--agent-device-text-entry-witness-selection-moves-focus",
+    ])
+    defer { invalidateCachedTarget(reason: "unit_test_cleanup"); app.terminate() }
+    field.tap()
+    let response = try executeWitnessEntry(field, text: "birch", fieldEdits: true)
+    let neighbour = app.textFields["agent-device-text-entry-neighbour"]
+    XCTAssertEqual(response.error?.code, TextEntryFailure.clearNotObserved.wireCode)
+    XCTAssertTrue(keyboardFocusConfirmed(app: app, element: neighbour))
+    XCTAssertEqual(neighbour.value as? String, "neighbour")
+    XCTAssertEqual(field.value as? String, "stale")
+    XCTAssertEqual(try textEntryWitnessCounts().selections, 0)
   }
 
   @MainActor
@@ -29,11 +44,7 @@ extension RunnerTests {
       if !refuse { field.typeText("x") }
       let keyboardWasVisible = isKeyboardVisible(app: app)
       let original = field.value as? String
-      let frame = field.frame
-      let command = try runnerCommandFixture(
-        #"{"command":"type","text":"café🍏","textEntryMode":"replace","x":\#(frame.midX),"y":\#(frame.midY),"simulatorFieldEdits":true}"#
-      )
-      let response = try executeTypeCommand(activeApp: app, command: command)
+      let response = try executeWitnessEntry(field, text: "café🍏", fieldEdits: true)
       XCTAssertEqual(response.ok, !refuse, String(describing: response.error))
       XCTAssertEqual(field.value as? String, refuse ? original : "café🍏")
       if keyboardWasVisible { XCTAssertTrue(isKeyboardVisible(app: app)) }
@@ -961,7 +972,8 @@ extension RunnerTests {
       delaySeconds: 0,
       repairMode: .replacement,
       xCTestUnavailable: true,
-      synthesizer: SynthesisGoneAfterTheClear()
+      synthesizer: SynthesisGoneAfterTheClear(),
+      command: try runnerCommandFixture(#"{"command":"type","text":"popovervalue","simulatorFieldEdits":true}"#)
     )
 
     XCTAssertNil(result.failure)
@@ -1089,11 +1101,12 @@ extension RunnerTests {
     mode: String = "replace",
     delayMs: Int = 0,
     at point: CGPoint? = nil,
-    prepared: Bool = false
+    prepared: Bool = false,
+    fieldEdits: Bool = false
   ) throws -> Response {
     let aim = point ?? CGPoint(x: field.frame.midX, y: field.frame.midY)
     let command = try runnerCommandFixture(
-      #"{"command":"type","text":"\#(text)","textEntryMode":"\#(mode)","x":\#(aim.x),"y":\#(aim.y),"delayMs":\#(delayMs)}"#
+      #"{"command":"type","text":"\#(text)","textEntryMode":"\#(mode)","x":\#(aim.x),"y":\#(aim.y),"delayMs":\#(delayMs),"simulatorFieldEdits":\#(fieldEdits)}"#
     )
     if prepared {
       return try executeOnMainPrepared(command: command, activeApp: app)

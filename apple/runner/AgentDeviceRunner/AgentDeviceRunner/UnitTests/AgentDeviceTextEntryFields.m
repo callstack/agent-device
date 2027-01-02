@@ -135,10 +135,17 @@ static NSUInteger AgentDeviceTextEntryValueReads = 0;
 }
 
 - (void)textFieldDidChangeSelection:(UITextField *)textField {
-  UITextPosition *end = textField.endOfDocument;
-  if (![NSProcessInfo.processInfo.arguments containsObject:@"--agent-device-text-entry-witness-caret-at-end"] ||
-      [textField.selectedTextRange.start isEqual:end]) return;
-  textField.selectedTextRange = [textField textRangeFromPosition:end toPosition:end];
+  if (!textField.selectedTextRange || textField.selectedTextRange.isEmpty) return;
+  NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-caret-at-end"]) {
+    UITextPosition *end = textField.endOfDocument;
+    textField.selectedTextRange = [textField textRangeFromPosition:end toPosition:end];
+  }
+  if ([arguments containsObject:@"--agent-device-text-entry-witness-selection-moves-focus"]) {
+    for (UIView *view in textField.superview.subviews) {
+      if ([view.accessibilityIdentifier isEqualToString:@"agent-device-text-entry-neighbour"]) [view becomeFirstResponder];
+    }
+  }
 }
 
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)textField {

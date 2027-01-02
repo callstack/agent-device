@@ -14,6 +14,7 @@ extension RunnerTests {
     synthesizer: any TextEntrySynthesizing,
     command: Command? = nil
   ) throws -> TextEntryResult {
+    var command = command
     let commandId = command?.commandId
     let totalStartedAt = Date()
 #if os(iOS) && targetEnvironment(simulator)
@@ -86,6 +87,8 @@ extension RunnerTests {
       case .completed(let result):
         return result
       case .fallback(let fallbackTarget):
+        // Synthesis may have cleared the field already, and a route never changes after an edit.
+        command?.simulatorFieldEdits = nil
         reader = TextEntryReader(target: fallbackTarget, resolve: resolve)
       }
     }
@@ -155,14 +158,9 @@ extension RunnerTests {
          let snapshot = initialTarget?.snapshot, snapshot.elementType == .textField,
          !snapshot.identifier.isEmpty, snapshotHasKeyboardFocus(snapshot),
          let pid = Self.processIdentifier(of: app) {
-        let value = textValueForClear(snapshot)
-        switch value {
+        switch textValueForClear(snapshot) {
         case .empty, .text:
-          reader.simulatorEdits = Self.simulatorFieldEdits {
-            let field = RunnerSimulatorField.bind(snapshot, pid: pid_t(pid))
-            if case .text(let text) = value, field?.select(text) != true { return nil }
-            return field
-          }
+          reader.simulatorEdits = Self.simulatorFieldEdits { RunnerSimulatorField.bind(snapshot, pid: pid_t(pid)) }
         case .placeholder, .unreadable: break
         }
       }

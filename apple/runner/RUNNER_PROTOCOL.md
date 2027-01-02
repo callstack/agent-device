@@ -297,14 +297,18 @@ With `simulatorFieldEdits: true`, the runner edits the field directly when all o
 - The field is empty or its text is readable. Text that equals the placeholder does not qualify.
 - The simulator has a usable keyboard HID service. An attached viewer can occupy it.
 - The focused AX element binds to the XCTest snapshot by process, element hash and element ID.
-- The field keeps a selection of its whole text. A field that forces the caret to the end does not.
+- If the field has text, it keeps a selection of all of it. A field that forces the caret to the end does not.
 
-If one is false, the runner keeps the XCTest route. If one of the last three is false, `runner.log` has
+If one is false, the runner keeps the normal route. If one of the last three is false, `runner.log` has
 `route=simulator-field-edits outcome=unavailable` and the reason. After the first edit the route does not change.
+A replacement whose synthesized clear fell back also keeps the normal route.
 
-The runner verifies the full UTF-16 selection before one HID Delete. If the field does not read empty
-after it, the runner returns `TEXT_INPUT_CLEAR_NOT_OBSERVED` and inserts nothing. This includes a field that
-puts its own text into an empty value, such as `$0.00`: no read before the Delete can show that.
+An empty field gets no clear key. For a field with text, the runner selects the text once, after the last focus
+and value check, and sends one HID Delete. If the selection fails, it reads the original field again. The normal
+route continues only if that field still has keyboard focus. Otherwise the runner returns
+`TEXT_INPUT_CLEAR_NOT_OBSERVED` and sends no key. If the field does not read empty after the Delete, the runner returns
+the same error and inserts nothing. This includes a field that puts its own text into an empty value, such as
+`$0.00`: no read before the Delete can show that.
 The runner checks the original responder before each grapheme and calls `insertText:` on it.
 It waits 20 ms after each one, because SwiftUI drops `onChange(of:)` calls when two edits share a frame.
 It keeps the warmup read and replacement verification.
