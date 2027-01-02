@@ -341,10 +341,20 @@ async function refuseCloseOutsideAppDevice(params: {
 export async function handleSessionCloseCommands(
   params: SessionCloseCommandInput,
 ): Promise<DaemonResponse> {
-  const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
-  if (req.flags?.keepApp === true && req.positionals && req.positionals.length > 0) {
+  if (
+    params.req.flags?.keepApp === true &&
+    params.req.positionals &&
+    params.req.positionals.length > 0
+  ) {
     return errorResponse('INVALID_ARGS', 'close --keep-app cannot be combined with an app target.');
   }
+  return await executeSessionCloseCommand(params);
+}
+
+async function executeSessionCloseCommand(
+  params: SessionCloseCommandInput,
+): Promise<DaemonResponse> {
+  const { req, sessionName, logPath, sessionStore, leaseRegistry, leaseLifecycleProvider } = params;
   const ref = params.sessionRef ?? sessionStore.lookup(sessionName);
   if (!ref) {
     const released = await releaseAbandonedClaimsOfSession({ ...params, env: params.host.env });
