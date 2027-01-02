@@ -940,19 +940,19 @@ test('a request screen mask reaches the bound simulator capture without changing
 });
 
 test.each([
-  ['simctl', 1, 466, 678, 42, 525, 298, 24],
-  ['display', 2, 932, 1356, 84, 1050, 596, 48],
-  ['simctl', 0.5, 233, 339, 21, 263, 149, 12],
-  ['xctest', 0.3, 140, 203, 13, 157, 90, 7],
-  ['xctest', 3, 1398, 2034, 126, 1575, 894, 72],
+  ['simctl', {}, 1, 466, 678, 42, 525, 298, 24],
+  ['display', { screenshotPixelDensity: 2 }, 2, 932, 1356, 84, 1050, 596, 48],
+  ['simctl', { screenshotScale: 0.5 }, 1, 233, 339, 21, 263, 149, 12],
+  ['xctest', { screenshotScale: 0.3 }, 1, 140, 203, 13, 157, 90, 7],
+  ['xctest', { screenshotCaptureBackend: 'runner' }, 3, 1398, 2034, 126, 1575, 894, 72],
 ] as const)(
-  '%s simulator overlays use the whole display at %sx for a smaller window',
-  async (source, density, imageWidth, imageHeight, x, y, width, height) => {
+  '%s simulator overlays use the whole display with %j',
+  async (source, flags, density, imageWidth, imageHeight, x, y, width, height) => {
     const rect = { x: 42, y: 525, width: 298, height: 24 };
     const fixture = screenshotRuntimeFixture({
       onCapture: ({ outPath }) => {
-        writeSolidPng(outPath, 466 * Math.max(1, density), 678 * Math.max(1, density));
-        return { simulatorCaptureSource: source, simulatorPixelsPerPoint: Math.max(1, density) };
+        writeSolidPng(outPath, 466 * density, 678 * density);
+        return { simulatorCaptureSource: source, simulatorPixelsPerPoint: density };
       },
       snapshotResult: () => ({
         backend: 'xctest',
@@ -967,14 +967,7 @@ test.each([
     const outPath = path.join(mkdtempForTestSync('panel-overlay'), 'shot.png');
     const req = screenshotRequest({
       positionals: [outPath],
-      flags: {
-        overlayRefs: true,
-        ...(density === 3
-          ? { screenshotCaptureBackend: 'runner' as const }
-          : density < 1
-            ? { screenshotScale: density }
-            : { screenshotPixelDensity: density }),
-      },
+      flags: { overlayRefs: true, ...flags },
     });
     const resolved = await resolveScreenshotGenericExecution({
       hostCwd: process.cwd(),
@@ -987,7 +980,7 @@ test.each([
     });
     const result = await executeResult(resolved, session, req, req.flags);
     expect(result).toMatchObject({ width: imageWidth, height: imageHeight });
-    if (density >= 1) {
+    if (!('screenshotScale' in flags)) {
       expect(result).toMatchObject({
         pixelDensity: density,
         logicalWidth: 466,
