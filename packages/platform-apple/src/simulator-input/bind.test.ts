@@ -113,6 +113,31 @@ test('a selector press consumes one matching receiver, then checks again after s
   await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
   expect(delivered).toHaveBeenCalledTimes(1);
 });
+
+test.each([
+  { execution: { surface: 'springboard' } },
+  { options: { surface: 'springboard' } },
+  { options: { tapOrigin: 'ref-plan' } },
+  { options: { button: 'secondary' } },
+  { options: { count: 2 } },
+  { options: { doubleTap: true } },
+  { options: { jitterPx: 1 } },
+  { options: { holdMs: 1.5 } },
+  { options: { holdMs: -1 } },
+  { options: { holdMs: 10_001 } },
+] as const)('rejects %j and consumes the verified receiver without sending', async (change) => {
+  const b = setup();
+  await expect(b.readTouchReceiver(probe)).resolves.toEqual({ kind: 'target' });
+  const input =
+    'options' in change
+      ? { ...tap, options: { ...tap.options, ...change.options } }
+      : { ...tap, ...change };
+  await expect(b.tapPoint(input)).rejects.toMatchObject(refused);
+  await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
+  expect(sendSimulatorContact).not.toHaveBeenCalled();
+  expect(b.hitTest).toHaveBeenCalledTimes(1);
+});
+
 test('only an explicitly requested coordinate can initiate its own receiver check', async () => {
   const b = setup();
   await expect(b.tapPoint(tap)).rejects.toMatchObject(refused);
